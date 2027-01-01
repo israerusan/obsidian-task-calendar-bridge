@@ -64,6 +64,8 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   private lastFailure: string | null = null;
   private saveFailureShown = false;
   private settingTab: TaskCalendarBridgeSettingTab | null = null;
+  /** An outside change arrived while a write of ours was in flight; re-read when it settles. */
+  private externalRecheck = false;
   private notes!: ParseIndex;
   /** Owns both destinations, and the one rule they share. */
   private writer!: CalendarWriter;
@@ -105,6 +107,11 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       this.saveLane,
       () => !this.unloaded
     );
+    this.store.onIdle = () => {
+      if (!this.externalRecheck) return;
+      this.externalRecheck = false;
+      void this.onExternalSettingsChange();
+    };
 
     this.writer = new CalendarWriter(
       {
@@ -924,13 +931,18 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     this.refreshCalendarViews();
   }
 
-  /** Redraws the views. The preview is reused if nothing it reads has changed. */
   /**
    * Obsidian calls this when data.json changed underneath the plugin: Sync, or another device
-   * writing its record. See SettingsStore.adoptExternal for why it matters.
+   * writing its record. See SettingsStore.adoptExternal for why it matters. A change that lands
+   * while a write of ours is in flight is not dropped: it is re-read once our writes settle.
    */
   async onExternalSettingsChange(): Promise<void> {
-    if (this.unloaded || this.store.busy) return;
+    if (this.unloaded) return;
+    if (this.store.busy) {
+      this.externalRecheck = true;
+      return;
+    }
+    const generation = this.store.generation;
     let raw: string;
     try {
       raw = await this.app.vault.adapter.read(this.dataPath());
@@ -939,7 +951,14 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     }
     if (this.unloaded) return;
     const wasUnreadable = this.store.unreadable;
-    if (!this.store.adoptExternal(raw)) return;
+    const outcome = this.store.adoptExternal(raw, generation);
+    if (outcome === "later") {
+      this.externalRecheck = true;
+      if (!this.store.busy) void this.onExternalSettingsChange(); // the write already settled
+      return;
+    }
+    if (outcome === "ignored") return;
+    if (outcome.notice) new Notice(outcome.notice, 15000);
     // The licence as the file has it, without a save: saving here would echo the change back.
     const result = this.settings.licenseKey ? LicenseManager.verify(this.settings.licenseKey) : undefined;
     this.settings.isPro = result?.valid ?? false;
@@ -950,6 +969,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     if (wasUnreadable) new Notice("Task Calendar Bridge can read its settings file again, so your settings are back.");
   }
 
+  /** Redraws the views. The preview is reused if nothing it reads has changed. */
   refreshCalendarViews(): void {
     if (this.unloaded) return;
     for (const leaf of this.app.workspace.getLeavesOfType(CALENDAR_VIEW_TYPE)) {

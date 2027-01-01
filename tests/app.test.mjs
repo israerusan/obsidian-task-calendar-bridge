@@ -1046,14 +1046,24 @@ const settings = (over = {}) => ({
     const saving = store.save();
     await new Promise((r) => setTimeout(r, 0));
     assert.equal(store.busy, true);
-    assert.equal(store.adoptExternal(JSON.stringify(other, null, 2)), false, "a write of ours is in flight: ours is newer");
+    assert.equal(store.adoptExternal(JSON.stringify(other, null, 2), store.generation), "later", "a write of ours is in flight: ours is newer");
+    let idle = 0;
+    store.onIdle = () => idle++;
     release();
     await saving;
     assert.equal(store.busy, false);
-    assert.equal(store.adoptExternal(saves[0]), false, "our own write, echoed back");
-    assert.equal(store.adoptExternal('{"outputPath": "Cal'), false, "half-synced");
-    assert.equal(store.adoptExternal("[]"), false, "not a settings object");
-    assert.equal(store.adoptExternal(JSON.stringify(other, null, 2)), true);
+    assert.equal(idle, 1, "the caller is told when our writes settle, to re-read then");
+    assert.equal(store.adoptExternal(saves[0], store.generation), "ignored", "our own write, echoed back");
+    assert.equal(store.adoptExternal('{"outputPath": "Cal', store.generation), "ignored", "half-synced");
+    assert.equal(store.adoptExternal("[]", store.generation), "ignored", "not a settings object");
+    // A read started before a write of ours may hold bytes older than it.
+    const genBefore = store.generation;
+    const second = store.save();
+    await new Promise((r) => setTimeout(r, 0));
+    release();
+    await second;
+    assert.equal(store.adoptExternal(JSON.stringify(other, null, 2), genBefore), "later", "read began before our last write");
+    assert.deepEqual(store.adoptExternal(JSON.stringify(other, null, 2), store.generation), { notice: undefined });
     assert.equal(store.settings.lastExport.publishError, "E", "the desktop's failure is kept, not erased by the next save");
   }
 
@@ -1069,11 +1079,25 @@ const settings = (over = {}) => ({
     assert.equal((await store.load()).unreadable, true);
     await store.save();
     assert.equal(saves.length, 0, "held");
-    assert.equal(store.adoptExternal(JSON.stringify({ licenseKey: "k" })), true);
+    assert.deepEqual(store.adoptExternal(JSON.stringify({ licenseKey: "k" }), store.generation), { notice: undefined });
     assert.equal(store.unreadable, false);
     assert.equal(store.settings.licenseKey, "k");
     await store.save();
     assert.equal(saves.length, 1, "writes resume");
+  }
+
+  // A restored 1.0.x file is migrated on adoption exactly as at startup.
+  {
+    const lane = new TaskLane({ timer: noTimer, delayMs: 0, run: async () => {} });
+    const store = new SettingsStore(
+      { load: async () => null, save: async () => {}, path: () => "p", exists: async () => true },
+      lane,
+      () => true
+    );
+    await store.load();
+    const outcome = store.adoptExternal(JSON.stringify({ outputPath: "Old/feed.ics" }), store.generation);
+    assert.equal(store.settings.vaultOutputPath, "Old/feed.ics", "the subscribed feed does not move");
+    assert.ok(typeof outcome === "object" && outcome.notice, "and the migration notice is shown");
   }
 
   // A dead instance writes nothing, however it is asked.

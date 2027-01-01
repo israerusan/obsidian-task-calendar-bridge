@@ -31,6 +31,9 @@ export interface LoadOutcome {
   notice?: string;
 }
 
+/** What adoptExternal did: deferred, nothing to take, or taken (with a migration notice). */
+export type AdoptOutcome = "later" | "ignored" | { notice: string | undefined };
+
 export class SettingsStore {
   settings: TaskCalendarBridgeSettings = { ...DEFAULT_SETTINGS };
   unreadable = false;
@@ -76,25 +79,27 @@ export class SettingsStore {
    * adopted. Without this a running device kept its stale copy and wrote it back on the next
    * save: a phone's export erased the publish failure the desktop had just recorded, and any
    * setting changed elsewhere reverted. Ignored when it says what memory says (our own write:
-   * Obsidian reports those too), when it doesn't parse (half-synced), and while a write of ours
-   * is queued or running, since ours is newer and lands last.
+   * Obsidian reports those too) and when it doesn't parse (half-synced). Deferred (`"later"`)
+   * while a write of ours is queued or running, or when one started after `generation` was
+   * read: the bytes may predate it. The caller re-reads once the writes are done (onIdle).
    */
-  adoptExternal(raw: string): boolean {
-    if (this.busy) return false;
+  adoptExternal(raw: string, generation: number): AdoptOutcome {
+    if (this.busy || generation !== this.generation) return "later";
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
     } catch {
-      return false;
+      return "ignored";
     }
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return false;
-    if (!this.unreadable && raw === JSON.stringify(this.settings, null, 2)) return false;
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return "ignored";
+    if (!this.unreadable && raw === JSON.stringify(this.settings, null, 2)) return "ignored";
+    const record = parsed as Record<string, unknown>;
     // Unreadable at startup and readable now: the real settings replace this session's defaults,
-    // and writes resume.
+    // and writes resume. A restored 1.0.x file is migrated exactly as it is at startup.
     this.unreadable = false;
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, parsed as Record<string, unknown>);
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, record);
     this.tidy();
-    return true;
+    return { notice: this.migrateFrom104(record) };
   }
 
   /** A write of ours is scheduled, queued or running. */
@@ -102,7 +107,21 @@ export class SettingsStore {
     return this.writing > 0 || this.lane.isScheduled;
   }
 
+  /** Bumped as each write of ours starts; see adoptExternal. */
+  get generation(): number {
+    return this.writes;
+  }
+
+  /** Called when the last pending write of ours has settled. */
+  onIdle: (() => void) | undefined = undefined;
+
   private writing = 0;
+  private writes = 0;
+
+  private settled(): void {
+    this.writing--;
+    if (this.writing === 0 && !this.lane.isScheduled) this.onIdle?.();
+  }
 
   private async dataFileExists(): Promise<boolean> {
     try {
@@ -161,7 +180,7 @@ export class SettingsStore {
     try {
       await this.lane.enqueue(() => this.write());
     } finally {
-      this.writing--;
+      this.settled();
     }
   }
 
@@ -181,10 +200,11 @@ export class SettingsStore {
   async write(): Promise<void> {
     if (!this.canWrite()) return;
     this.writing++;
+    this.writes++;
     try {
       await this.data.save(this.settings);
     } finally {
-      this.writing--;
+      this.settled();
     }
   }
 
