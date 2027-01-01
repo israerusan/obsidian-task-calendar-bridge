@@ -53,12 +53,6 @@ const LICENSE_PLACEHOLDER = "payload.signature";
 /** What can hold focus in the tab; see refreshAfterAdoption. */
 const FOCUSABLE = "input, textarea, select, button, a[href], [tabindex]:not([tabindex='-1'])";
 
-/**
- * A control's place by identity, not position: the name of its setting and its index within
- * that setting. A redraw after an adoption can add or remove whole settings (a Pro toggle for
- * a Get Pro button, the time-zone field), so an index into the tab put focus, and the next
- * keystrokes, on a different setting.
- */
 /** A control's place: its setting's name, its index there (-1: the row), and its kind. */
 type ControlPlace = { name: string; index: number; kind: string };
 
@@ -67,6 +61,12 @@ function controlKind(el: Element): string {
   return `${el.tagName}:${el.getAttribute("type") ?? ""}`;
 }
 
+/**
+ * A control's place by identity, not position: the name of its setting and its index within
+ * that setting. A redraw after an adoption can add or remove whole settings (a Pro toggle for
+ * a Get Pro button, the time-zone field), so an index into the tab put focus, and the next
+ * keystrokes, on a different setting.
+ */
 function controlPlace(root: HTMLElement, active: Element | null): ControlPlace | null {
   if (!active?.instanceOf(HTMLElement) || !root.contains(active)) return null;
   const item = active.closest(".setting-item");
@@ -78,7 +78,6 @@ function controlPlace(root: HTMLElement, active: Element | null): ControlPlace |
   return index === -1 ? null : { name, index, kind: controlKind(active) };
 }
 
-/** The control at `place` after a redraw, or null when that setting is gone. */
 /**
  * The control at `place` after a redraw, or null when that setting is gone or now holds a
  * different kind of control there: a Pro field redrawn as "Clear" or "Get Pro" after the
@@ -119,13 +118,15 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     // Which fields the user has typed in since they were drawn; see refreshAfterAdoption. Every
     // draw makes new inputs, so the mark goes with them.
     this.containerEl.addEventListener("input", (event) => {
-      if (event.target instanceof HTMLElement) event.target.dataset.tcbEdited = "";
+      const target = event.target;
+      if (target instanceof Node && target.instanceOf(HTMLElement)) target.dataset.tcbEdited = "";
     });
     // Left, the edit is done: fields that apply as you type have applied it, and a later
     // adoption must show the adopted value, not this one (a rejected or uncommitted value is
     // carried by its own mark).
     this.containerEl.addEventListener("focusout", (event) => {
-      if (event.target instanceof HTMLElement) delete event.target.dataset.tcbEdited;
+      const target = event.target;
+      if (target instanceof Node && target.instanceOf(HTMLElement)) delete target.dataset.tcbEdited;
     });
   }
 
@@ -134,6 +135,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     containerEl.empty();
     this.pendingCommits = [];
     // The first draw since the tab opened (redraws while open keep it).
+    if (this.openedAt === undefined) this.shownAt = Date.now();
     this.openedAt ??= this.plugin.settingsEditCount();
     // A key rejected as the tab closed comes back as a rejection, with its message: always
     // marked, never silently over the real key, until the field is edited or a key activated,
@@ -150,7 +152,6 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
         this.rejectionTold = false;
       }
     }
-    this.shownAt = Date.now();
     if (this.closedDraft) {
       this.licenseRejected = this.closedDraft;
       this.licenseMessage = this.closedMessage;
@@ -222,6 +223,9 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
       // with no action from the user. The copy goes at the next edit, or when a blur-committed
       // field checks the value itself; a field that checks as you type keeps it until edited.
       if (uncommitted || errors.length > 0) markUncommitted(input, true);
+      // Being typed in and not rejected: applied again as typed, so the field and the setting
+      // in use agree (fields that apply as you type; a blur-committed one only marks itself).
+      else input.dispatchEvent(new Event("input"));
       const desc = input.closest(".setting-item")?.querySelector<HTMLElement>(".setting-item-description");
       for (const text of errors) {
         if (!desc) break;
@@ -384,7 +388,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
 
   /** The inline message drawn with closedDraft; see display. */
   private closedMessage = "";
-  /** When the tab was last drawn; see hide. */
+  /** When this visit's first draw was; see hide. */
   private shownAt = 0;
   /** licenseRejected is a closedDraft already announced: closing again does not announce it again. */
   private rejectionTold = false;
@@ -402,6 +406,9 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     // against what the field was drawn with: a key adopted from another device since then must
     // not be replaced by the old one still sitting in the field.
     if (fromBlur && key === this.licenseDrawn.trim() && !this.licenseRejected) return;
+    // Known bad already: re-verifying on every blur rebuilt the tab under the pointer, losing
+    // the click that caused the blur, and reset the visit's clock (see hide).
+    if (fromBlur && this.licenseRejected && key === this.licenseRejected.trim()) return;
     // An empty field is still answered when asked (Activate, Enter): the message below.
     if (key === this.plugin.settings.licenseKey && !this.licenseRejected && (fromBlur || key)) return;
 
@@ -556,7 +563,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
           errorEl?.remove();
           errorEl = null;
           const showError = (message: string): void => {
-            errorEl = setting.descEl.createEl("p", { text: message, cls: "task-calendar-bridge-error" });
+            errorEl = showFieldError(setting.descEl, message);
           };
           if (!check.ok) {
             showError(check.error ?? "Invalid path.");
@@ -617,10 +624,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
               zoneError = null;
               const zone = value.trim();
               if (!isValidTimeZone(zone)) {
-                zoneError = setting.descEl.createEl("p", {
-                  text: "Not a time zone this device recognises.",
-                  cls: "task-calendar-bridge-error",
-                });
+                zoneError = showFieldError(setting.descEl, "Not a time zone this device recognises.");
                 return;
               }
               this.plugin.settings.timeZone = zone;
@@ -764,6 +768,8 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
           }
           text.setValue(result.value);
           markUncommitted(text.inputEl, false);
+          // Committed (Enter, with focus still here): no longer a draft to carry over an adoption.
+          delete text.inputEl.dataset.tcbEdited;
           drawn = result.value;
           options.apply(result.value);
           void this.plugin.saveSettings();
