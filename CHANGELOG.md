@@ -39,7 +39,11 @@ so nothing is duplicated in a calendar you have already imported.
   locked), instead of holding every change until a restart.
 - **The settings tab rebuilt itself after every change**, dropping keyboard
   focus: Obsidian counted each of the plugin's own saves as a change from
-  elsewhere. It now redraws only for a real one.
+  elsewhere. It now redraws only for a real one. A setting changed on another
+  device while you are typing in the tab shows as soon as you leave the field,
+  and closing the tab no longer writes the old values back over it. Closing the
+  tab without changing anything no longer rewrites the settings file or re-runs
+  the export.
 - **A failed settings save could stop the plugin from loading.** Settings are
   now written directly, so a read-only or full disk is reported instead of
   being swallowed; but one such failure at startup aborted loading, and the
