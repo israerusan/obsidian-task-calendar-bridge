@@ -88,8 +88,6 @@ export interface CalendarOptions {
   allDayReminderTime: string;
   exportTags: boolean;
   linkToSource: boolean;
-  /** See IcsOptions.ownerId. */
-  ownerId?: string;
 }
 
 export interface BuildCalendarInput {
@@ -136,7 +134,6 @@ export function buildCalendar(input: BuildCalendarInput): BuiltCalendar {
       vaultName: input.vaultName,
       exportTags: input.options.exportTags,
       linkToSource: input.options.linkToSource,
-      ownerId: input.options.ownerId,
     },
     input.now
   );
@@ -162,7 +159,6 @@ export interface ReportInput {
   publishError?: string;
 }
 
-/** Step two: what the user is shown, and what is persisted so it survives a restart. */
 /**
  * Why the copy of `exportPath` must not be published, if it must not. The published name
  * flattens the vault path ("Calendar/tasks.ics" → "Calendar-tasks.ics"), so the two outputs can
@@ -209,6 +205,7 @@ export function planPublish(input: PublishInput): PublishStep {
   return { kind: "publish" };
 }
 
+/** Step two: what the user is shown, and what is persisted so it survives a restart. */
 export function planReport(built: BuiltCalendar, input: ReportInput): { report: ExportReport; lastExport: LastExport } {
   const report: ExportReport = {
     scope: input.scope,

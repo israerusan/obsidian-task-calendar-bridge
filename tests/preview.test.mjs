@@ -265,6 +265,15 @@ const md = (lines) => lines.join("\n");
   const kinds = (day) => (dd.get(day) ?? []).map((e) => e.kind).sort().join(",");
   assert.equal(kinds("2026-03-09"), "continues,continues,repeat", "the 7th's occurrence reaches the 9th, the 8th's continues there, the 9th's starts");
   assert.equal(kinds("2026-03-06"), "continues,repeat", "an ordinary day: yesterday's continues, today's starts");
+
+  // A same-day [end::] moves with each occurrence: the file writes DURATION, so every occurrence
+  // runs past midnight, not only the first.
+  const ended = parseTasksFromMarkdown("- [ ] Late [due:: 2026-10-17] [start:: 23:30] [duration:: 2h] [end:: 2026-10-17] 🔁 every day", "End.md", PRO);
+  const ep = buildPreview({ tasks: ended.tasks, skipped: [], rights: entitlements(settings({ isPro: true })), today, options: OPTIONS, vaultName: "Vault", now: FROZEN });
+  const ed = entriesByDay(ep.items, "2026-10-17", "2026-10-21");
+  for (const day of ["2026-10-18", "2026-10-19", "2026-10-20"]) {
+    assert.equal((ed.get(day) ?? []).map((e) => e.kind).sort().join(","), "continues,repeat", `${day}: yesterday's occurrence continues`);
+  }
 }
 
 // --- SharedResult: one computation at a time, never a stale answer -------------------------

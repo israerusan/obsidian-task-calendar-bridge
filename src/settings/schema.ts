@@ -65,8 +65,6 @@ export interface TaskCalendarBridgeSettings {
   lastExport: LastExport | null;
   /** Paths this plugin created, so it never overwrites a file it does not own. */
   ownedPaths: string[];
-  /** This vault's id in a published calendar (VAULT_MARK); made once, synced with data.json. */
-  ownerId: string;
   hasOnboarded: boolean;
   /** Which day the calendar view's weeks start on. `locale` follows Obsidian's language. */
   weekStart: WeekStart;
@@ -107,7 +105,6 @@ export const DEFAULT_SETTINGS: TaskCalendarBridgeSettings = {
   publishPath: "",
   lastExport: null,
   ownedPaths: [],
-  ownerId: "",
   hasOnboarded: false,
   weekStart: "locale",
   showWeekNumbers: false,

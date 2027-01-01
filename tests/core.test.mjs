@@ -1264,27 +1264,17 @@ const ics = (tasks, overrides = {}) => generateIcsCalendar(tasks, { ...ICS_OPTIO
   assert.ok(!isOwnCalendar("my notes about calendars"), "not a calendar at all");
   assert.ok(!isOwnCalendar("DESCRIPTION:PRODID:-//Task Calendar Bridge//EN\r\n"), "the PRODID must be its own line");
 
-  // Which vault: two vaults sharing a publish folder must not swap each other's feed. By an id
-  // kept in data.json, not the vault name, which is each device's own folder name.
-  const opts = { calendarName: "T", productId: PRODUCT_ID, defaultDurationMinutes: 30, timeMode: "floating", timeZone: "", allDayReminderTime: "", vaultName: "Work" };
-  const work = generateIcsCalendar([], { ...opts, ownerId: "vwork1" }).ics;
-  assert.ok(work.includes("X-TASK-CALENDAR-BRIDGE-VAULT:vwork1"), "the owner is named in the file");
-  assert.ok(isOwnCalendar(work, "vwork1"), "this vault's feed");
-  assert.ok(!isOwnCalendar(work, "vhome2"), "another vault's feed");
-  assert.ok(isOwnCalendar(work), "still ours when the owner does not matter (the in-vault file)");
-  assert.ok(isOwnCalendar(ours, "vhome2"), "a file from before the marker counts as this vault's");
-  assert.ok(!generateIcsCalendar([], opts).ics.includes("X-TASK-CALENDAR-BRIDGE-VAULT"), "no owner, no marker");
-  for (const long of ["v-a-long-enough-owner-id-to-fold-its-marker-line-0123456789", "хранилище-задач-с-очень-длинным-идентификатором-📅"]) {
-    const ics = generateIcsCalendar([], { ...opts, ownerId: long }).ics;
-    assert.ok(/\r\n[ ]/.test(ics.split("X-TASK-CALENDAR-BRIDGE-VAULT")[1].split("END:VCALENDAR")[0]), "the marker really is folded");
-    assert.ok(isOwnCalendar(ics, long), `a folded marker is still this vault's: ${long}`);
-    assert.ok(!isOwnCalendar(ics, long.slice(0, -3)), "and still not a different vault's");
-  }
+  // A folded PRODID line is still our PRODID.
+  assert.ok(isOwnCalendar("BEGIN:VCALENDAR\r\nPRODID:-//Task Calendar \r\n Bridge//EN\r\nEND:VCALENDAR\r\n"), "unfolded before matching");
+}
 
-  // The marker says who publishes, not what the calendar holds: two devices must agree it is current.
+{
+  // The signature ignores DTSTAMP and the owner marker as whole lines only: a title containing
+  // "DTSTAMP:" is content, and a change to it must be written.
   const { icsSignature } = core;
-  assert.equal(icsSignature(generateIcsCalendar([], { ...opts, ownerId: "va" }).ics), icsSignature(generateIcsCalendar([], { ...opts, ownerId: "vb-much-longer-id-that-folds-over-the-seventy-five-octet-line" }).ics));
-  assert.equal(icsSignature(work), icsSignature(generateIcsCalendar([], opts).ics));
+  const cal = (title) => ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "DTSTAMP:20261231T000000Z", `SUMMARY:Meeting DTSTAMP:${title}`, "END:VEVENT", "END:VCALENDAR", ""].join(String.fromCharCode(13, 10));
+  assert.notEqual(icsSignature(cal("alpha")), icsSignature(cal("beta")), "a renamed title is a change");
+  assert.equal(icsSignature(cal("alpha")), icsSignature(cal("alpha").replace("20261231T000000Z", "20270101T120000Z")), "a new DTSTAMP is not");
 }
 
 fs.unlinkSync(outfile);

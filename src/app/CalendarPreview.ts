@@ -77,7 +77,9 @@ export function buildPreview(input: PreviewInput): CalendarPreview {
   // occurrences; a multi-day one ends at a wall-clock DTEND, the same for every occurrence.
   const perOccurrence = (task: CalendarTask): PreviewItem["spanAt"] =>
     task.recurrence && task.startTime && !(task.endDate && task.endDate !== task.date)
-      ? (start) => (start === task.date ? span(task) : span({ ...task, date: start }))
+      ? // A same-day [end::] moves with the occurrence; left behind, every later occurrence read
+        // as multi-day and lost its continuation past midnight.
+        (start) => (start === task.date ? span(task) : span({ ...task, date: start, endDate: task.endDate ? start : undefined }))
       : undefined;
   for (const task of selected.tasks) {
     const uid = createUid(task);

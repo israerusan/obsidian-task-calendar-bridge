@@ -58,17 +58,51 @@ export class SettingsStore {
 
     const record = loaded !== null && typeof loaded === "object" ? (loaded as Record<string, unknown>) : {};
     this.settings = Object.assign({}, DEFAULT_SETTINGS, record);
-    if (!Array.isArray(this.settings.ownedPaths)) this.settings.ownedPaths = [];
-    if (typeof this.settings.ownerId !== "string" || !this.settings.ownerId) {
-      // Saved with the next write; until then it is this session's, which is all it needs to be.
-      this.settings.ownerId = `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
-    }
-    // The checkout link is a constant now; a persisted copy would outrank it forever and freeze
-    // every install on the URL it first shipped with.
-    delete (this.settings as unknown as Record<string, unknown>).purchaseUrl;
+    this.tidy();
 
     return { unreadable: false, notice: this.migrateFrom104(record) };
   }
+
+  /** The coercions every loaded record gets, from disk at startup or from another device. */
+  private tidy(): void {
+    if (!Array.isArray(this.settings.ownedPaths)) this.settings.ownedPaths = [];
+    // The checkout link is a constant now; a persisted copy would outrank it forever and freeze
+    // every install on the URL it first shipped with.
+    delete (this.settings as unknown as Record<string, unknown>).purchaseUrl;
+  }
+
+  /**
+   * data.json as another device (or a sync client) left it, mid-session. True when it was
+   * adopted. Without this a running device kept its stale copy and wrote it back on the next
+   * save: a phone's export erased the publish failure the desktop had just recorded, and any
+   * setting changed elsewhere reverted. Ignored when it says what memory says (our own write:
+   * Obsidian reports those too), when it doesn't parse (half-synced), and while a write of ours
+   * is queued or running, since ours is newer and lands last.
+   */
+  adoptExternal(raw: string): boolean {
+    if (this.busy) return false;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return false;
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+    if (!this.unreadable && raw === JSON.stringify(this.settings, null, 2)) return false;
+    // Unreadable at startup and readable now: the real settings replace this session's defaults,
+    // and writes resume.
+    this.unreadable = false;
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, parsed as Record<string, unknown>);
+    this.tidy();
+    return true;
+  }
+
+  /** A write of ours is scheduled, queued or running. */
+  get busy(): boolean {
+    return this.writing > 0 || this.lane.isScheduled;
+  }
+
+  private writing = 0;
 
   private async dataFileExists(): Promise<boolean> {
     try {
@@ -123,7 +157,12 @@ export class SettingsStore {
   /** Writes now, in order behind anything already queued. */
   async save(): Promise<void> {
     if (!this.canWrite()) return;
-    await this.lane.enqueue(() => this.write());
+    this.writing++; // queued counts: the file about to be written is ours
+    try {
+      await this.lane.enqueue(() => this.write());
+    } finally {
+      this.writing--;
+    }
   }
 
   /** Writes shortly. For values edited by typing, which used to write once per keystroke. */
@@ -139,9 +178,14 @@ export class SettingsStore {
   }
 
   /** The write itself. The lane owns the ordering. */
-  write(): Promise<void> {
-    if (!this.canWrite()) return Promise.resolve();
-    return this.data.save(this.settings);
+  async write(): Promise<void> {
+    if (!this.canWrite()) return;
+    this.writing++;
+    try {
+      await this.data.save(this.settings);
+    } finally {
+      this.writing--;
+    }
   }
 
   private canWrite(): boolean {

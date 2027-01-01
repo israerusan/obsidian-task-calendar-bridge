@@ -63,6 +63,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   /** The latest attempt's failure, any scope; "Show last export report" shows it, not an older success. */
   private lastFailure: string | null = null;
   private saveFailureShown = false;
+  private settingTab: TaskCalendarBridgeSettingTab | null = null;
   private notes!: ParseIndex;
   /** Owns both destinations, and the one rule they share. */
   private writer!: CalendarWriter;
@@ -116,7 +117,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       {
         available: () => isPublishSupported(),
         read: (fullPath) => readPublishedFile(fullPath),
-        write: (folder, fileName, contents, alive) => publishCalendar(folder, fileName, contents, alive, this.settings.ownerId),
+        write: (folder, fileName, contents, alive) => publishCalendar(folder, fileName, contents, alive),
       },
       { alive: () => !this.unloaded },
       {
@@ -279,7 +280,8 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       }, 60_000)
     );
 
-    this.addSettingTab(new TaskCalendarBridgeSettingTab(this.app, this));
+    this.settingTab = new TaskCalendarBridgeSettingTab(this.app, this);
+    this.addSettingTab(this.settingTab);
 
     this.app.workspace.onLayoutReady(() => {
       if (this.unloaded) return;
@@ -715,7 +717,6 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       allDayReminderTime: this.settings.allDayReminderTime,
       exportTags: this.settings.exportTags,
       linkToSource: this.settings.linkToSource,
-      ownerId: this.settings.ownerId,
     };
   }
 
@@ -924,6 +925,31 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   }
 
   /** Redraws the views. The preview is reused if nothing it reads has changed. */
+  /**
+   * Obsidian calls this when data.json changed underneath the plugin: Sync, or another device
+   * writing its record. See SettingsStore.adoptExternal for why it matters.
+   */
+  async onExternalSettingsChange(): Promise<void> {
+    if (this.unloaded || this.store.busy) return;
+    let raw: string;
+    try {
+      raw = await this.app.vault.adapter.read(this.dataPath());
+    } catch {
+      return; // mid-sync or gone: keep what is in memory
+    }
+    if (this.unloaded) return;
+    const wasUnreadable = this.store.unreadable;
+    if (!this.store.adoptExternal(raw)) return;
+    // The licence as the file has it, without a save: saving here would echo the change back.
+    const result = this.settings.licenseKey ? LicenseManager.verify(this.settings.licenseKey) : undefined;
+    this.settings.isPro = result?.valid ?? false;
+    this.settings.licenseEmail = (result?.valid ? result.email : undefined) ?? "";
+    this.invalidatePreview();
+    this.renderStatusBar();
+    if (this.settingTab?.containerEl.isConnected) this.settingTab.display();
+    if (wasUnreadable) new Notice("Task Calendar Bridge can read its settings file again, so your settings are back.");
+  }
+
   refreshCalendarViews(): void {
     if (this.unloaded) return;
     for (const leaf of this.app.workspace.getLeavesOfType(CALENDAR_VIEW_TYPE)) {

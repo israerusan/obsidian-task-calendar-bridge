@@ -1030,6 +1030,52 @@ const settings = (over = {}) => ({
     assert.equal((await store.load()).notice, undefined);
   }
 
+  // Another device's data.json is adopted mid-session; our own write, a half-synced file, and
+  // anything arriving while a write of ours is queued are not.
+  {
+    const lane = new TaskLane({ timer: noTimer, delayMs: 0, run: async () => {} });
+    let release;
+    const saves = [];
+    const store = new SettingsStore(
+      { load: async () => ({ outputPath: "Calendar/tasks.ics" }), save: (s) => new Promise((r) => { saves.push(JSON.stringify(s, null, 2)); release = r; }), path: () => "p", exists: async () => true },
+      lane,
+      () => true
+    );
+    await store.load();
+    const other = { ...store.settings, lastExport: { ...(store.settings.lastExport ?? {}), publishError: "E" } };
+    const saving = store.save();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(store.busy, true);
+    assert.equal(store.adoptExternal(JSON.stringify(other, null, 2)), false, "a write of ours is in flight: ours is newer");
+    release();
+    await saving;
+    assert.equal(store.busy, false);
+    assert.equal(store.adoptExternal(saves[0]), false, "our own write, echoed back");
+    assert.equal(store.adoptExternal('{"outputPath": "Cal'), false, "half-synced");
+    assert.equal(store.adoptExternal("[]"), false, "not a settings object");
+    assert.equal(store.adoptExternal(JSON.stringify(other, null, 2)), true);
+    assert.equal(store.settings.lastExport.publishError, "E", "the desktop's failure is kept, not erased by the next save");
+  }
+
+  // Unreadable at startup, readable later: adopted, and writes resume.
+  {
+    const lane = new TaskLane({ timer: noTimer, delayMs: 0, run: async () => {} });
+    const saves = [];
+    const store = new SettingsStore(
+      { load: async () => null, save: async (s) => void saves.push(s), path: () => "p", exists: async () => true },
+      lane,
+      () => true
+    );
+    assert.equal((await store.load()).unreadable, true);
+    await store.save();
+    assert.equal(saves.length, 0, "held");
+    assert.equal(store.adoptExternal(JSON.stringify({ licenseKey: "k" })), true);
+    assert.equal(store.unreadable, false);
+    assert.equal(store.settings.licenseKey, "k");
+    await store.save();
+    assert.equal(saves.length, 1, "writes resume");
+  }
+
   // A dead instance writes nothing, however it is asked.
   {
     const lane = new TaskLane({ timer: noTimer, delayMs: 0, run: async () => {} });

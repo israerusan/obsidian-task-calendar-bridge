@@ -73,6 +73,7 @@ function countFolders(value: string): string {
 const ERROR_CATEGORIES: Array<[RegExp, string]> = [
   [/could not read its settings/i, "settings file unreadable"],
   [/not created by this plugin/i, "output path belongs to another file"],
+  [/would publish to the same file/i, "output paths publish to the same file"],
   [/same file|must be different files/i, "output paths are the same file"],
   [/enter a path for the calendar|must end in \.ics|must stay inside the vault|path cannot contain|cannot start or end with a space/i, "invalid output path"],
   [/no longer a file in this vault/i, "a note vanished during export"],
@@ -81,9 +82,7 @@ const ERROR_CATEGORIES: Array<[RegExp, string]> = [
   [/only works on desktop|cannot write outside the vault/i, "publishing unavailable on this device"],
   [/pro is no longer active, so the published copy/i, "publishing stopped: licence inactive"],
   [/was not written by task calendar bridge/i, "publish target belongs to another file"],
-  [/is published by another vault/i, "publish target belongs to another vault"],
   [/could not check .* before replacing it/i, "publish target unreadable"],
-  [/would publish to the same file/i, "output paths publish to the same file"],
   [/could not write to/i, "publish write failed"],
 ];
 

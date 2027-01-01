@@ -17,14 +17,9 @@ so nothing is duplicated in a calendar you have already imported.
   export says so. The same check now guards the file in the vault every time,
   not just the first time: a path the plugin once wrote to, since replaced by
   another app's calendar, is no longer overwritten.
-- **Two vaults can no longer swap each other's published feed.** Each
-  published calendar now carries a random id for the vault it came from (one
-  extra `X-TASK-CALENDAR-BRIDGE-VAULT` line, ignored by calendar apps), kept
-  in the plugin's settings so every device of one vault shares it. Two vaults
-  publishing to one folder under the same file name used to replace each
-  other's events on every export; the second is now refused with a notice,
-  including when both publish for the first time at the same moment. A
-  calendar published before 1.3.1 carries no id and is accepted.
+- **A first publish never replaces a file that appears meanwhile.** The
+  calendar is put in place in one step that fails if the name has just been
+  taken, instead of a rename that replaced whatever got there first.
 - **A one-note copy can no longer replace the subscribed feed.** The published
   name flattens the vault path (`Calendar/tasks.ics` becomes
   `Calendar-tasks.ics`), so a current-note path of `Calendar-tasks.ics` made
@@ -33,6 +28,16 @@ so nothing is duplicated in a calendar you have already imported.
 
 ### Fixed
 
+- **Settings changed on another device were overwritten.** A running device
+  never re-read the settings file after Sync updated it, and wrote its own
+  stale copy back on its next save: a phone erased the publishing failure your
+  desktop had just recorded, and a setting or license key changed elsewhere
+  reverted. The plugin now picks up the synced file (a half-synced one is
+  ignored), and a settings file that could not be read at startup is picked up
+  as soon as it can be, instead of holding every change until a restart.
+- **The settings tab rebuilt itself after every change**, dropping keyboard
+  focus: Obsidian counted each of the plugin's own saves as a change from
+  elsewhere. It now redraws only for a real one.
 - **A failed settings save could stop the plugin from loading.** Settings are
   now written directly, so a read-only or full disk is reported instead of
   being swallowed; but one such failure at startup aborted loading, and the
@@ -46,8 +51,9 @@ so nothing is duplicated in a calendar you have already imported.
 - **Events across a daylight-saving change.** The sidebar calendar measured a
   timed event's length in clock time, so 23:30 plus 24 hours on the night
   the clocks spring forward stopped a day early. It now uses elapsed time,
-  exactly as the file does, for each occurrence of a repeating event. An event past midnight continues onto the next day
-  in the view, as it does in your calendar app.
+  exactly as the file does, for each occurrence of a repeating event. An event
+  past midnight continues onto the next day in the view, as it does in your
+  calendar app, including a repeating one with a same-day `[end::]`.
 - **A note moved into an excluded folder stayed in the calendar.**
 - **A one-note export replaced the vault calendar's status**, so a failed
   vault export or publish read as fine in the status bar, settings and view.
@@ -112,6 +118,15 @@ so nothing is duplicated in a calendar you have already imported.
   vault write and its folder creation, and every step of publishing (folder,
   temp file, rename), now stop once the plugin is disabled, and concurrent
   publishes no longer share one temporary file name.
+- **Renaming a task to include "DTSTAMP:" could be skipped** as unchanged: the
+  change check stripped part of its title along with the timestamp line.
+- A publish folder at the root of a drive (`D:\`) is now created correctly.
+
+### Known limitation
+
+- Two different vaults publishing to the same folder under the same file name
+  still replace each other's feed, as in every earlier version. Give each vault
+  its own publish folder or output path.
 
 ## [1.3.0] - 2026-10-17
 

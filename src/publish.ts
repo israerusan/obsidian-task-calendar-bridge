@@ -14,7 +14,7 @@ interface NodeFs {
     mkdir(path: string, options: { recursive: boolean }): Promise<unknown>;
     writeFile(path: string, data: string, encoding: string): Promise<void>;
     rename(from: string, to: string): Promise<void>;
-    copyFile(from: string, to: string, mode: number): Promise<void>;
+    link(existing: string, created: string): Promise<void>;
     rm(path: string, options: { force: boolean }): Promise<void>;
     readFile(path: string, encoding: string): Promise<string>;
   };
@@ -46,8 +46,7 @@ export async function publishCalendar(
   folder: string,
   fileName: string,
   contents: string,
-  alive: () => boolean = () => true,
-  vaultName?: string
+  alive: () => boolean = () => true
 ): Promise<string | undefined> {
   const target = folder.trim();
   if (!target) throw new Error("Set a publish folder first.");
@@ -72,7 +71,8 @@ export async function publishCalendar(
   const tempPath = `${fullPath}.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.tcb-tmp`;
 
   try {
-    await fs.promises.mkdir(normalized, { recursive: true });
+    // "/" (or "C:\\") trimmed to nothing above: the root itself, which mkdir("") rejects.
+    await fs.promises.mkdir(normalized || separator, { recursive: true });
     if (!alive()) return undefined;
     // Write, then rename over the target. This is the file a calendar app polls
     // and a cloud client syncs, and both can read it at any instant: writing in
@@ -88,19 +88,22 @@ export async function publishCalendar(
     // hold a file of that name (another app's feed, an export they kept); renaming over it
     // would destroy it with no undo. A missing file is fine; one that can't be read is refused.
     let existing = await readExisting(fs, fullPath);
+    if (!alive()) {
+      await removeQuietly(fs, tempPath);
+      return undefined;
+    }
     if (existing === undefined) {
-      // Nothing there: create it exclusively rather than rename over whatever appears meanwhile.
-      // Two vaults publishing the same name at once both saw "missing" and the later rename
-      // silently replaced the first vault's feed. COPYFILE_EXCL fails instead, and the file that
-      // won is then checked like any other. (The file is new, so no subscriber reads it half-made.)
-      try {
-        await fs.promises.copyFile(tempPath, fullPath, COPYFILE_EXCL);
+      // Nothing there: create it without replacing whatever appears meanwhile (another app's
+      // export landing in the same folder). A hard link makes the COMPLETE temp file visible in
+      // one step and fails if the name is taken; the file that won is then checked like any other.
+      const linked = await linkNoReplace(fs, tempPath, fullPath);
+      if (linked === "linked") {
         await removeQuietly(fs, tempPath);
         return fullPath;
-      } catch (error) {
-        if ((error as { code?: unknown }).code !== "EEXIST") throw error;
-        existing = await readExisting(fs, fullPath);
       }
+      if (linked === "taken") existing = await readExisting(fs, fullPath);
+      // "unsupported" (FAT, some network and cloud drives): fall through to the rename, the
+      // pre-1.3.1 behaviour, where the race is back but nothing is ever half-written.
     }
     if (typeof existing === "object") {
       // Could not be read (a sync client or antivirus holding it): not proof it is someone else's.
@@ -111,11 +114,6 @@ export async function publishCalendar(
     if (existing !== undefined && !isOwnCalendar(existing)) {
       throw new OwnershipError(
         `${fileName} in ${normalized} was not written by Task Calendar Bridge, so it was left alone. Choose another publish folder, or move that file away.`
-      );
-    }
-    if (existing !== undefined && vaultName !== undefined && !isOwnCalendar(existing, vaultName)) {
-      throw new OwnershipError(
-        `${fileName} in ${normalized} is published by another vault, so it was left alone. Give this vault a different publish folder or output path.`
       );
     }
     if (!alive()) {
@@ -148,8 +146,18 @@ export async function readPublishedFile(fullPath: string): Promise<string | unde
   }
 }
 
-/** fs.constants.COPYFILE_EXCL: fail if the destination exists. */
-const COPYFILE_EXCL = 1;
+/** Publish `temp` at `target` only if nothing is there, atomically. */
+async function linkNoReplace(fs: NodeFs, temp: string, target: string): Promise<"linked" | "taken" | "unsupported"> {
+  try {
+    await fs.promises.link(temp, target);
+    return "linked";
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    if (code === "EEXIST") return "taken";
+    if (code === "ENOTSUP" || code === "EPERM" || code === "EXDEV" || code === "EINVAL" || code === "ENOSYS" || code === "EOPNOTSUPP") return "unsupported";
+    throw error;
+  }
+}
 
 /** A publish refused because the target is someone else's file; its message is for a Notice. */
 class OwnershipError extends Error {}

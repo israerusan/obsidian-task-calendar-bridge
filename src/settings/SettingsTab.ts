@@ -76,6 +76,16 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     this.renderAbout(containerEl);
   }
 
+  /**
+   * Obsidian calls this after onExternalSettingsChange whenever data.json is newer than its
+   * record of the plugin's last saveData, and the plugin writes through the adapter (saveData
+   * hides failures), so it ran after every save of ours and rebuilt the tab under the user.
+   * The hook redraws the tab itself when it really adopts an outside change.
+   */
+  update(): void {
+    // Intentionally empty; see above.
+  }
+
   hide(): void {
     // A stale "that key could not be verified" reappearing days later, on a tab
     // the user opened for something else, reads like a fresh failure.
@@ -293,7 +303,13 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
       // A publish that fails on every silent auto-export leaves subscribers on a
       // stale calendar; without this the only signal was a one-off notice.
       if (last.publishError) {
-        showFieldError(info, `Publishing outside the vault failed: ${last.publishError}`);
+        // On a phone the failure is the desktop's, carried over (the view words it the same way).
+        showFieldError(
+          info,
+          isPublishSupported()
+            ? `Publishing outside the vault failed: ${last.publishError}`
+            : `Your desktop reported that publishing failed: ${last.publishError}`
+        );
       }
     }
   }
