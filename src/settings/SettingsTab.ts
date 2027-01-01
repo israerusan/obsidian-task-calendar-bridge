@@ -103,6 +103,11 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
   constructor(app: App, plugin: Plugin & PluginHost) {
     super(app, plugin);
     this.plugin = plugin;
+    // Which fields the user has typed in since they were drawn; see refreshAfterAdoption. Every
+    // draw makes new inputs, so the mark goes with them.
+    this.containerEl.addEventListener("input", (event) => {
+      if (event.target instanceof HTMLElement) event.target.dataset.tcbEdited = "";
+    });
   }
 
   display(): void {
@@ -118,7 +123,15 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     // the real key. Not "one visit": Obsidian calls hide() straight after the first draw when
     // settings open on another tab first, which cleared it before anyone saw it. Dropped once
     // the stored licence has changed since (adopted from another device, say).
-    if (this.closedDraft && this.plugin.settings.licenseKey !== this.closedOver) this.closedDraft = "";
+    if (this.closedDraft && this.plugin.settings.licenseKey !== this.closedOver) {
+      this.closedDraft = "";
+      // And the rejection it put in the field, which would otherwise sit over the new key.
+      if (this.rejectionTold) {
+        this.licenseRejected = "";
+        this.licenseMessage = "";
+        this.rejectionTold = false;
+      }
+    }
     if (this.closedDraft) {
       this.licenseRejected = this.closedDraft;
       this.licenseMessage = this.closedMessage;
@@ -164,32 +177,40 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     const active = doc.activeElement;
     const place = controlPlace(el, active);
     const caret = active?.instanceOf(HTMLInputElement) ? [active.selectionStart, active.selectionEnd] : null;
-    // What the user is in the middle of, which the redraw would otherwise drop: the text field
-    // being typed in (exactly as typed, a trailing space included), any field holding a value it
-    // rejected (shown by its error, whichever kind of field it is: paths and the time zone
-    // validate as you type, the duration on blur), one typed and not yet committed, and a
-    // licence key not yet verified (carriedDraft; the licence field is its own case).
-    const typed: Array<{ place: { name: string; index: number }; value: string; rejected: boolean; uncommitted: boolean }> = [];
+    // What the user is in the middle of, which the redraw would otherwise drop: text typed in
+    // this draw (exactly as typed, a trailing space included), a value a field rejected (shown
+    // by its error, whichever kind of field it is), one not yet committed, and a licence key not
+    // yet verified (carriedDraft; the licence field is its own case). A field merely focused is
+    // not carried: its old value would be written back over the adopted one.
+    const typed: Array<{ place: { name: string; index: number }; value: string; errors: string[]; uncommitted: boolean }> = [];
     for (const input of Array.from(el.querySelectorAll<HTMLInputElement>("input[type=text], input:not([type])"))) {
       if (input.placeholder === LICENSE_PLACEHOLDER) continue;
-      const rejected = input.closest(".setting-item")?.querySelector(".task-calendar-bridge-error") != null;
+      const errors = Array.from(input.closest(".setting-item")?.querySelectorAll(".task-calendar-bridge-error") ?? []).map((e) => e.textContent ?? "");
       const uncommitted = input.dataset.tcbUncommitted !== undefined;
-      if (input !== active && !rejected && !uncommitted) continue;
+      if (input.dataset.tcbEdited === undefined && errors.length === 0 && !uncommitted) continue;
       const at = controlPlace(el, input);
-      if (at) typed.push({ place: at, value: input.value, rejected, uncommitted });
+      if (at) typed.push({ place: at, value: input.value, errors, uncommitted });
     }
     if (this.licenseDraft !== this.licenseDrawn) this.carriedDraft = this.licenseDraft;
     this.display();
-    for (const { place: at, value, rejected, uncommitted } of typed) {
+    for (const { place: at, value, errors, uncommitted } of typed) {
       const input = findControl(el, at);
       if (!input?.instanceOf(HTMLInputElement)) continue;
       input.value = value;
-      if (uncommitted) markUncommitted(input, true);
-      if (rejected) {
-        // Re-validated, so its error shows again: fields that check as you type on input,
-        // blur-committed ones on blur. A rejected value is never applied, so this saves nothing.
-        input.dispatchEvent(new Event("input"));
-        input.dispatchEvent(new Event("blur"));
+      input.dataset.tcbEdited = "";
+      // A rejected value keeps its error, and stays not applied. Its field's handler is not run
+      // to show it again: against the adopted settings it may now pass, and it would be saved
+      // with no action from the user. The copy goes at the next edit (or blur, which re-checks
+      // a blur-committed field itself).
+      if (uncommitted || errors.length > 0) markUncommitted(input, true);
+      const desc = input.closest(".setting-item")?.querySelector<HTMLElement>(".setting-item-description");
+      for (const text of errors) {
+        if (!desc) break;
+        const copy = desc.createEl("p", { text, cls: "task-calendar-bridge-error" });
+        copy.setAttr("role", "alert");
+        const drop = (): void => copy.remove();
+        input.addEventListener("input", drop, { once: true });
+        input.addEventListener("blur", drop, { once: true });
       }
     }
     const target = place ? findControl(el, place) : null;
