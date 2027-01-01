@@ -121,6 +121,12 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     this.containerEl.addEventListener("input", (event) => {
       if (event.target instanceof HTMLElement) event.target.dataset.tcbEdited = "";
     });
+    // Left, the edit is done: fields that apply as you type have applied it, and a later
+    // adoption must show the adopted value, not this one (a rejected or uncommitted value is
+    // carried by its own mark).
+    this.containerEl.addEventListener("focusout", (event) => {
+      if (event.target instanceof HTMLElement) delete event.target.dataset.tcbEdited;
+    });
   }
 
   display(): void {
@@ -213,17 +219,17 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
       input.dataset.tcbEdited = "";
       // A rejected value keeps its error, and stays not applied. Its field's handler is not run
       // to show it again: against the adopted settings it may now pass, and it would be saved
-      // with no action from the user. The copy goes at the next edit (or blur, which re-checks
-      // a blur-committed field itself).
+      // with no action from the user. The copy goes at the next edit, or when a blur-committed
+      // field checks the value itself; a field that checks as you type keeps it until edited.
       if (uncommitted || errors.length > 0) markUncommitted(input, true);
       const desc = input.closest(".setting-item")?.querySelector<HTMLElement>(".setting-item-description");
       for (const text of errors) {
         if (!desc) break;
         const copy = desc.createEl("p", { text, cls: "task-calendar-bridge-error" });
+        copy.dataset.tcbErrorCopy = "";
         copy.setAttr("role", "alert");
         const drop = (): void => copy.remove();
         input.addEventListener("input", drop, { once: true });
-        input.addEventListener("blur", drop, { once: true });
       }
     }
     const target = place ? findControl(el, place) : null;
@@ -745,7 +751,10 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
         // also wrote data.json and rebuilt the preview twice on every close.
         let drawn = options.value;
         const commit = (): void => {
-          if (text.getValue() === drawn && errorEl === null) return;
+          const copies = setting.descEl.querySelectorAll("[data-tcb-error-copy]");
+          if (text.getValue() === drawn && errorEl === null && copies.length === 0) return;
+          // An error carried across a redraw is replaced by this field's own check of the value.
+          copies.forEach((copy) => copy.remove());
           errorEl?.remove();
           errorEl = null;
           const result = options.parse(text.getValue());
