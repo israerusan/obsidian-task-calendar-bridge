@@ -356,7 +356,7 @@ const settings = (over = {}) => ({
     const writer = new CalendarWriter(vault.port, makeExternal().port, alive, owned());
     let calls = 0;
     const moved = () => ++calls < 2; // true at the first check, false after the first await
-    assert.deepEqual(await writer.writeToVault("Calendar/tasks.ics", ICS_A, ICS_A, moved), { wrote: false });
+    assert.deepEqual(await writer.writeToVault("Calendar/tasks.ics", ICS_A, ICS_A, moved), { wrote: false, moved: true }, "told apart from already current");
     assert.equal(vault.log.writes.length, 0, "the file that is no longer the target is left alone");
   }
 

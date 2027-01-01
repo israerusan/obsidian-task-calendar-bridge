@@ -185,7 +185,6 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     this.registerDomEvent(this.statusBar, "click", (event) => this.showStatusMenu(event));
     this.renderStatusBar();
 
-
     this.registerView(CALENDAR_VIEW_TYPE, (leaf) => new TaskCalendarView(leaf, this.viewHost()));
     this.addRibbonIcon("calendar-days", "Open task calendar", () => void this.openCalendarView());
 
@@ -609,7 +608,14 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       // Written only while the output path is still the one checked: moved meanwhile (the one-note
       // path changed, the vault calendar moved onto the old one), the write is skipped and the
       // export is stale, so it runs again (or says so) for the new path.
-      await this.writer.writeToVault(check.path, built.ics, built.signature, () => pathOf() === rawPath);
+      const written = await this.writer.writeToVault(check.path, built.ics, built.signature, () => pathOf() === rawPath);
+      if (this.unloaded) return;
+      if (written.moved) {
+        // Nothing written, so nothing to report or record: the export runs again (or says so)
+        // for the new path.
+        this.followUp(scope, showNotice, true, false);
+        return;
+      }
 
       // The vault write has succeeded by this point. A publishing problem is
       // reported alongside it, never as a failure of the export itself —
@@ -839,11 +845,6 @@ export default class TaskCalendarBridgePlugin extends Plugin {
 
   private settingsEdits = 0;
 
-  /** Every setting the calendar file is built, written or published from; see SETTING_ROLES. */
-  private exportInputs(scope = "whole vault", withTriggers = false): string {
-    return exportInputsOf(this.settings, scope, withTriggers);
-  }
-
   /** The settings generation a publish in progress was built from; see publishStillCurrent. */
   private publishingFor: { generation: string; scope: string } | null = null;
 
@@ -880,15 +881,14 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     new Notice(`${what} ${again ? "Auto-export tries again once they settle." : "Run the export again once they settle."}`, 8000);
   }
 
-
   /**
    * What an export's settings were, to tell whether they changed under it: the export inputs
-   * themselves (exportInputs), not a count of saves. The export record and view toggles are no
+   * themselves (SETTING_ROLES, exportInputsOf), not a count of saves. The export record and view toggles are no
    * input: counted, another device's record arriving mid-export made this one start over, and
    * its own record then did the same to that device.
    */
-  private settingsGeneration(scope: string): string {
-    return this.exportInputs(scope);
+  private settingsGeneration(scope: string, withTriggers = false): string {
+    return exportInputsOf(this.settings, scope, withTriggers);
   }
 
   /** What this licence allows, derived in one place rather than at 22 call sites. */
@@ -1153,7 +1153,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     }
     if (this.unloaded || seq < this.externalApplied) return;
     const wasUnreadable = this.store.unreadable;
-    const exportedFrom = this.exportInputs("whole vault", true);
+    const exportedFrom = this.settingsGeneration("whole vault", true);
     const outcome = this.store.adoptExternal(raw, generation);
     if (outcome === "invalid") {
       // Half-written: not a result, so it supersedes nothing (an older good read still counts).
@@ -1175,7 +1175,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     // exports it, as a change made here does: the calendar file itself may not sync, and without
     // a note edit it stayed as the old settings left it. Not for the export record or view
     // toggles, or every device's export would make every other device export again.
-    if (this.exportInputs("whole vault", true) !== exportedFrom && this.entitlements().autoExport) this.exportLane.schedule();
+    if (this.settingsGeneration("whole vault", true) !== exportedFrom && this.entitlements().autoExport) this.exportLane.schedule();
     this.invalidatePreview();
     this.renderStatusBar();
     // Keeps a field being typed in, its error, the licence draft and focus; see there.
@@ -1419,10 +1419,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   }
 }
 
-
-
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
-
 
