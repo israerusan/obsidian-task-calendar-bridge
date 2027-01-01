@@ -752,7 +752,11 @@ const ics = (tasks, overrides = {}) => generateIcsCalendar(tasks, { ...ICS_OPTIO
   // the next one. Morocco's transitions follow Ramadan, so "the third Sunday in
   // March" is right in 2026 and wrong in 2027 — the generator must decline
   // rather than ship a rule that puts events an hour out for a whole season.
-  assert.equal(buildVtimezone("Africa/Casablanca", 2026), undefined, "an irregular zone must fall back, not guess");
+  // "Not guess" is the rule: no inferred RRULE. Whether that means no definition at all or the
+  // zone's listed transitions as one-offs depends on the runtime's tz data (Node 22's lists few
+  // future Morocco changes, so it reads as settled; current data falls back entirely).
+  const casablanca = buildVtimezone("Africa/Casablanca", 2026);
+  assert.ok(casablanca === undefined || !casablanca.some((line) => line.startsWith("RRULE:")), "an irregular zone must fall back, not guess");
 
   // Three years can agree with the wrong rule by accident. Israel starts DST on the Friday before
   // the last Sunday of March: the last Friday in 2025-2027, but 24 March in 2028, a week before
@@ -817,9 +821,15 @@ const ics = (tasks, overrides = {}) => generateIcsCalendar(tasks, { ...ICS_OPTIO
     }
   }
   const irregular = ics(parse("- [ ] Call [due:: 2026-07-04] [start:: 09:30]").tasks, { timeMode: "zoned", timeZone: "Africa/Casablanca" });
-  assert.ok(!irregular.includes("BEGIN:VTIMEZONE"));
-  assert.ok(!irregular.includes("TZID="));
-  assert.ok(/DTSTART:\d{8}T\d{6}Z/.test(irregular), "and the event falls back to a resolved UTC instant");
+  if (casablanca === undefined) {
+    // Current tz data: no definition, so the event falls back to a resolved UTC instant.
+    assert.ok(!irregular.includes("BEGIN:VTIMEZONE"));
+    assert.ok(!irregular.includes("TZID="));
+    assert.ok(/DTSTART:\d{8}T\d{6}Z/.test(irregular), "and the event falls back to a resolved UTC instant");
+  } else {
+    // Older data lists the zone as settled (one-offs): the event refers to that definition.
+    assert.ok(irregular.includes("BEGIN:VTIMEZONE") && irregular.includes("TZID=Africa/Casablanca"), "a listed definition is referenced, never half-used");
+  }
 
   // Every component the generator emits must be structurally complete, or the
   // whole calendar file is rejected.
