@@ -59,23 +59,36 @@ const FOCUSABLE = "input, textarea, select, button, a[href], [tabindex]:not([tab
  * a Get Pro button, the time-zone field), so an index into the tab put focus, and the next
  * keystrokes, on a different setting.
  */
-function controlPlace(root: HTMLElement, active: Element | null): { name: string; index: number } | null {
+/** A control's place: its setting's name, its index there (-1: the row), and its kind. */
+type ControlPlace = { name: string; index: number; kind: string };
+
+/** Tag and type: a text field and the button drawn in its place are not the same control. */
+function controlKind(el: Element): string {
+  return `${el.tagName}:${el.getAttribute("type") ?? ""}`;
+}
+
+function controlPlace(root: HTMLElement, active: Element | null): ControlPlace | null {
   if (!active?.instanceOf(HTMLElement) || !root.contains(active)) return null;
   const item = active.closest(".setting-item");
   const name = item?.querySelector(".setting-item-name")?.textContent ?? "";
   if (!item || !name) return null;
   // -1: the row itself, which Obsidian's arrow-key navigation focuses.
-  if (active === item) return { name, index: -1 };
+  if (active === item) return { name, index: -1, kind: controlKind(active) };
   const index = Array.from(item.querySelectorAll(FOCUSABLE)).indexOf(active);
-  return index === -1 ? null : { name, index };
+  return index === -1 ? null : { name, index, kind: controlKind(active) };
 }
 
 /** The control at `place` after a redraw, or null when that setting is gone. */
-function findControl(root: HTMLElement, place: { name: string; index: number }): HTMLElement | null {
+/**
+ * The control at `place` after a redraw, or null when that setting is gone or now holds a
+ * different kind of control there: a Pro field redrawn as "Clear" or "Get Pro" after the
+ * licence lapsed would take the next keystroke (a space) as a click.
+ */
+function findControl(root: HTMLElement, place: ControlPlace): HTMLElement | null {
   for (const item of Array.from(root.querySelectorAll(".setting-item"))) {
     if (item.querySelector(".setting-item-name")?.textContent !== place.name) continue;
     const control = place.index === -1 ? item : item.querySelectorAll(FOCUSABLE)[place.index];
-    return control?.instanceOf(HTMLElement) ? control : null;
+    return control?.instanceOf(HTMLElement) && controlKind(control) === place.kind ? control : null;
   }
   return null;
 }
@@ -116,13 +129,12 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     this.pendingCommits = [];
     // The first draw since the tab opened (redraws while open keep it).
     this.openedAt ??= this.plugin.settingsEditCount();
-    // A draw, not a visit: Obsidian may draw the tab more than once as it opens, so the key
-    // rejected on close stays until the field is edited or a key is activated.
-    // A key rejected as the tab closed comes back as a rejection, with its message, on every
-    // draw until the field is edited or a key is activated: always marked, never silently over
-    // the real key. Not "one visit": Obsidian calls hide() straight after the first draw when
-    // settings open on another tab first, which cleared it before anyone saw it. Dropped once
-    // the stored licence has changed since (adopted from another device, say).
+    // A key rejected as the tab closed comes back as a rejection, with its message: always
+    // marked, never silently over the real key, until the field is edited or a key activated,
+    // or a visit that showed it ends (see hide). Counted by visits shown, not draws: opening
+    // the settings straight onto this tab draws it, hides it and draws it again within
+    // milliseconds (verified live), and that hide() cleared a one-draw draft unseen. Dropped
+    // once the stored licence has changed since (adopted from another device, say).
     if (this.closedDraft && this.plugin.settings.licenseKey !== this.closedOver) {
       this.closedDraft = "";
       // And the rejection it put in the field, which would otherwise sit over the new key.
@@ -132,6 +144,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
         this.rejectionTold = false;
       }
     }
+    this.shownAt = Date.now();
     if (this.closedDraft) {
       this.licenseRejected = this.closedDraft;
       this.licenseMessage = this.closedMessage;
@@ -182,7 +195,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     // by its error, whichever kind of field it is), one not yet committed, and a licence key not
     // yet verified (carriedDraft; the licence field is its own case). A field merely focused is
     // not carried: its old value would be written back over the adopted one.
-    const typed: Array<{ place: { name: string; index: number }; value: string; errors: string[]; uncommitted: boolean }> = [];
+    const typed: Array<{ place: ControlPlace; value: string; errors: string[]; uncommitted: boolean }> = [];
     for (const input of Array.from(el.querySelectorAll<HTMLInputElement>("input[type=text], input:not([type])"))) {
       if (input.placeholder === LICENSE_PLACEHOLDER) continue;
       const errors = Array.from(input.closest(".setting-item")?.querySelectorAll(".task-calendar-bridge-error") ?? []).map((e) => e.textContent ?? "");
@@ -224,6 +237,13 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
   private openedAt: number | undefined = undefined;
 
   hide(): void {
+    // A close-time rejection has had its visit once one has stayed on screen: a red error under
+    // "Pro active" on every visit until a restart was a nag. (Not the hide() between the two
+    // draws of opening straight onto this tab, a few milliseconds after the first.)
+    if (this.closedDraft && this.rejectionTold && Date.now() - this.shownAt > 1500) {
+      this.closedDraft = "";
+      this.closedMessage = "";
+    }
     // A key rejected as the user left (the blur before a click on another tab or the close
     // button): the error was on screen for a moment only. Told in a notice, and put back in the
     // field on the next visit.
@@ -289,6 +309,13 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
           .onChange((value) => {
             this.licenseDraft = value;
             this.closedDraft = "";
+            // Clearing a rejected key is dismissing it, not asking to deactivate: no error on blur.
+            if (!value.trim() && this.licenseRejected) {
+              this.licenseRejected = "";
+              this.licenseMessage = "";
+              this.rejectionTold = false;
+              this.licenseDrawn = "";
+            }
           });
         text.inputEl.addEventListener("blur", () => void this.activate(true));
         text.inputEl.addEventListener("keydown", (event: KeyboardEvent) => {
@@ -349,8 +376,10 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     );
   }
 
-  /** The inline message for closedDraft on its one visit; see display. */
+  /** The inline message drawn with closedDraft; see display. */
   private closedMessage = "";
+  /** When the tab was last drawn; see hide. */
+  private shownAt = 0;
   /** licenseRejected is a closedDraft already announced: closing again does not announce it again. */
   private rejectionTold = false;
   /** The stored key when closedDraft was rejected; see display. */
