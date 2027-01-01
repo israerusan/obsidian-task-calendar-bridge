@@ -140,7 +140,7 @@ export interface PluginHost {
   /** Debounced, for values edited by typing. */
   saveSettingsSoon(): void;
   flushSettings(since?: number): Promise<void>;
-  settingsGeneration(): number;
+  settingsEditCount(): number;
   openImportGuide(): void;
   createSampleTaskNote(): Promise<void>;
   showLastReport(vaultOnly?: boolean): void;

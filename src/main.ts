@@ -681,7 +681,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   }
 
   async saveSettings(): Promise<void> {
-    this.settingsSaves++;
+    this.settingsEdits++;
     try {
       await this.persist();
     } finally {
@@ -730,40 +730,39 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   }
 
   saveSettingsSoon(): void {
+    this.settingsEdits++;
     this.store.saveSoon();
     this.invalidatePreview();
   }
 
   /**
-   * The settings tab closing. With auto-export on, the file is brought in line with whatever was
-   * just changed — the time mode, the calendar name — rather than waiting for the next note edit,
-   * which is what "auto" promises. Not on every save: exports save settings themselves.
-   */
-  /**
-   * The settings tab closed. Writes what is pending, then auto-exports, but only if a setting was
-   * saved while the tab was open (`since` is the write generation when it opened) or this flush
-   * wrote: an untouched look at the tab otherwise walked the vault and re-stamped the export
-   * record, writing data.json and pinging every synced device.
+   * The settings tab closed. Writes what is pending; then, with auto-export on, brings the file
+   * in line with whatever was just changed (the time mode, the calendar name) rather than
+   * waiting for the next note edit. Only if a setting was changed while the tab was open
+   * (`since` is settingsEditCount when it opened) or this flush wrote: an untouched look at the
+   * tab otherwise walked the vault and re-stamped the export record, writing data.json and
+   * pinging every synced device.
    */
   async flushSettings(since?: number): Promise<void> {
     let wrote = false;
     await this.persist(async () => {
       wrote = await this.store.flush();
     });
-    const changed = wrote || since === undefined || this.settingsSaves !== since;
+    const changed = wrote || since === undefined || this.settingsEdits !== since;
     if (changed && this.entitlements().autoExport) this.exportLane.schedule();
   }
 
   /**
-   * How many setting changes have been saved this session; see flushSettings. Counts
-   * saveSettings only: the export record (saveViewSettings) is no setting, and counting it made
-   * an untouched tab, left open across an auto-export, run another export on close.
+   * How many setting changes this session has made, saved now (saveSettings) or shortly
+   * (saveSettingsSoon, for typed values); see flushSettings. Not the export record
+   * (saveViewSettings), which is no setting: counting it made an untouched tab, left open across
+   * an auto-export, run another export on close.
    */
-  settingsGeneration(): number {
-    return this.settingsSaves;
+  settingsEditCount(): number {
+    return this.settingsEdits;
   }
 
-  private settingsSaves = 0;
+  private settingsEdits = 0;
 
   /** What this licence allows, derived in one place rather than at 22 call sites. */
   private entitlements(): Entitlements {
@@ -1038,8 +1037,6 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     this.applyLicense();
     this.invalidatePreview();
     this.renderStatusBar();
-    // Not while the user is typing in it: the redraw drops an uncommitted field and the licence
-    // draft. The values shown catch up the next time the tab is opened.
     // Not while the user is in it: the redraw drops an uncommitted field and the licence draft.
     // It redraws as soon as focus leaves the tab instead, so no control keeps showing the old
     // value (an "on" toggle for a setting another device turned off).

@@ -1165,6 +1165,24 @@ const settings = (over = {}) => ({
     assert.equal(await store.flush(), false, "and then nothing is pending");
   }
 
+  // Adopting an older device's file (a persisted purchaseUrl, legacy keys) leaves nothing
+  // pending: an untouched close of the tab must not write it back.
+  {
+    const lane = new TaskLane({ timer: noTimer, delayMs: 0, run: async () => {} });
+    const saves = [];
+    const store = new SettingsStore(
+      { load: async () => ({ calendarName: "A" }), save: async (s) => { saves.push(s.calendarName); }, path: () => "p", exists: async () => true },
+      lane,
+      () => true
+    );
+    await store.load();
+    const outcome = store.adoptExternal(JSON.stringify({ calendarName: "B", purchaseUrl: "https://old.test", outputPath: "x.ics", maxFreeTasks: 5 }), store.generation);
+    assert.equal(typeof outcome, "object");
+    assert.equal(store.settings.calendarName, "B");
+    assert.equal(await store.flush(), false, "nothing pending after adopting a 1.1.x file");
+    assert.deepEqual(saves, []);
+  }
+
   // A restored 1.0.x file is migrated on adoption exactly as at startup.
   {
     const lane = new TaskLane({ timer: noTimer, delayMs: 0, run: async () => {} });

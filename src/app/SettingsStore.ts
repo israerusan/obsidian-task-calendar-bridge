@@ -112,8 +112,18 @@ export class SettingsStore {
     const record = parsed as Record<string, unknown>;
     const wasUnreadable = this.unreadable;
     const incoming: Record<string, unknown> = Object.assign({}, DEFAULT_SETTINGS, record);
+    // The file as this device will hold it, legacy keys and the persisted checkout link
+    // dropped: the merge base. The raw record left `settings` differing from `base` after
+    // adopting a 1.1.x device's file, so every untouched close of the tab wrote data.json again.
+    const theirs: Record<string, unknown> = Object.assign({}, incoming);
+    delete theirs.purchaseUrl;
+    if (!Array.isArray(theirs.ownedPaths)) theirs.ownedPaths = [];
     if (!wasUnreadable) {
-      if (JSON.stringify(incoming) === JSON.stringify(this.base)) return "ignored";
+      delete theirs.outputPath;
+      delete theirs.maxFreeTasks;
+    }
+    if (!wasUnreadable) {
+      if (JSON.stringify(snapshot(theirs)) === JSON.stringify(this.base)) return "ignored";
       const mine = this.settings as unknown as Record<string, unknown>;
       for (const key of new Set([...Object.keys(mine), ...Object.keys(this.base)])) {
         if (JSON.stringify(mine[key]) !== JSON.stringify(this.base[key])) incoming[key] = mine[key];
@@ -125,7 +135,7 @@ export class SettingsStore {
       delete incoming.maxFreeTasks;
     }
     this.unreadable = false;
-    this.base = snapshot(Object.assign({}, DEFAULT_SETTINGS, record));
+    this.base = snapshot(theirs);
     this.settings = incoming as unknown as TaskCalendarBridgeSettings;
     this.tidy();
     // Unreadable at startup and restored now: this is its first load, so a 1.0.x file migrates.
@@ -228,8 +238,10 @@ export class SettingsStore {
     this.lane.schedule();
   }
 
-  /** Pushes a pending write through — the settings tab closing must not lose a typed value. */
-  /** Writes what is pending, if anything; true when it wrote. */
+  /**
+   * Pushes a pending write through (the settings tab closing must not lose a typed value), if
+   * anything is pending; true when it wrote.
+   */
   async flush(): Promise<boolean> {
     // Nothing scheduled and nothing changed since the file was last read or written: closing
     // the settings tab wrote data.json anyway, and every synced device then re-read it.

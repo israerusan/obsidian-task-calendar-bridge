@@ -41,8 +41,33 @@ function showFieldError(host: HTMLElement, message: string): HTMLElement {
 }
 
 
-/** What can hold focus in the tab, in document order; see refreshAfterAdoption. */
-const FOCUSABLE = "input, textarea, select, button, [tabindex]:not([tabindex='-1'])";
+/** What can hold focus in the tab; see refreshAfterAdoption. */
+const FOCUSABLE = "input, textarea, select, button, a[href], [tabindex]:not([tabindex='-1'])";
+
+/**
+ * A control's place by identity, not position: the name of its setting and its index within
+ * that setting. A redraw after an adoption can add or remove whole settings (a Pro toggle for
+ * a Get Pro button, the time-zone field), so an index into the tab put focus, and the next
+ * keystrokes, on a different setting.
+ */
+function controlPlace(root: HTMLElement, active: Element | null): { name: string; index: number } | null {
+  if (!active?.instanceOf(HTMLElement) || !root.contains(active)) return null;
+  const item = active.closest(".setting-item");
+  const name = item?.querySelector(".setting-item-name")?.textContent ?? "";
+  if (!item || !name) return null;
+  const index = Array.from(item.querySelectorAll(FOCUSABLE)).indexOf(active);
+  return index === -1 ? null : { name, index };
+}
+
+/** The control at `place` after a redraw, or null when that setting is gone. */
+function findControl(root: HTMLElement, place: { name: string; index: number }): HTMLElement | null {
+  for (const item of Array.from(root.querySelectorAll(".setting-item"))) {
+    if (item.querySelector(".setting-item-name")?.textContent !== place.name) continue;
+    const control = item.querySelectorAll(FOCUSABLE)[place.index];
+    return control?.instanceOf(HTMLElement) ? control : null;
+  }
+  return null;
+}
 
 export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
   plugin: PluginHost;
@@ -72,7 +97,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     containerEl.empty();
     this.pendingCommits = [];
     // The first draw since the tab opened (redraws while open keep it).
-    this.openedAt ??= this.plugin.settingsGeneration();
+    this.openedAt ??= this.plugin.settingsEditCount();
     this.licenseDraft = this.licenseRejected || this.plugin.settings.licenseKey;
     this.licenseDrawn = this.licenseDraft;
 
@@ -111,26 +136,38 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     }
     if (this.redrawArmed) return;
     this.redrawArmed = true;
+    const win = doc.defaultView;
+    let pointerDown = false;
+    const onPointerDown = (): void => {
+      pointerDown = true;
+    };
+    const redraw = (): void => {
+      el.removeEventListener("focusout", onFocusOut);
+      el.removeEventListener("pointerdown", onPointerDown, true);
+      this.redrawArmed = false;
+      if (!el.isConnected) return;
+      const place = controlPlace(el, doc.activeElement);
+      this.display();
+      if (place) findControl(el, place)?.focus();
+    };
     const onFocusOut = (): void => {
-      // After the blur commit and the focus move have both happened. Also when focus moved to
-      // another control in the tab (straight onto a toggle that another device just changed):
-      // the redraw puts focus back on the control at the same place, so no keystroke is lost.
-      doc.defaultView?.setTimeout(() => {
-        el.removeEventListener("focusout", onFocusOut);
-        this.redrawArmed = false;
-        if (!el.isConnected) return;
-        const focusable = (): HTMLElement[] => Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE));
-        const active = doc.activeElement;
-        const at = active instanceof HTMLElement && el.contains(active) ? focusable().indexOf(active) : -1;
-        this.display();
-        if (at !== -1) focusable()[at]?.focus();
+      // After the blur commit and the focus move have both happened, and also when focus moved
+      // to another control in the tab (straight onto a toggle another device just changed).
+      win?.setTimeout(() => {
+        if (!pointerDown) {
+          redraw();
+          return;
+        }
+        // A click: let it land on the control under the pointer before that is replaced.
+        doc.addEventListener("pointerup", () => win.setTimeout(redraw, 0), { once: true });
       }, 0);
     };
+    el.addEventListener("pointerdown", onPointerDown, true);
     el.addEventListener("focusout", onFocusOut);
   }
 
   private redrawArmed = false;
-  /** The settings write generation when the tab opened; see flushSettings. */
+  /** settingsEditCount when the tab opened; see flushSettings. */
   private openedAt: number | undefined = undefined;
 
   hide(): void {
@@ -148,7 +185,10 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     // The tab is gone, so a rejection is told in a notice; the stored licence is unchanged.
     if (this.licenseDraft.trim() !== this.licenseDrawn.trim()) {
       void this.activate(true).then(() => {
-        if (this.licenseRejected) new Notice(this.licenseMessage, 12000);
+        if (this.licenseRejected || this.licenseMessage) new Notice(this.licenseMessage, 12000);
+        // Told once, in the notice: not again, as if new, on the next visit.
+        this.licenseRejected = "";
+        this.licenseMessage = "";
       });
     }
     void this.plugin.flushSettings(this.openedAt);
@@ -223,6 +263,11 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
   }
 
   /** `fromBlur`: focus merely moved; a click on Activate or Enter is a deliberate request. */
+  /** A redraw, unless the tab has closed: drawing a closed tab set `openedAt` for no visit. */
+  private redrawIfShown(): void {
+    if (this.containerEl.isConnected) this.display();
+  }
+
   private async activate(fromBlur = false): Promise<void> {
     const key = this.licenseDraft.trim();
     // Blur fires on any focus change, including clicking another setting, so an
@@ -241,7 +286,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
       this.licenseMessage = this.plugin.settings.licenseKey
         ? 'Your license is unchanged. Use "Remove license" if you really want to deactivate Pro here.'
         : "Paste your license key first, then choose Activate.";
-      this.display();
+      this.redrawIfShown();
       return;
     }
 
@@ -251,7 +296,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     if (!result.valid) {
       this.licenseRejected = this.licenseDraft;
       this.licenseMessage = `${result.error ?? "That key could not be verified."} Your existing license is unchanged — the key you pasted is still in the field above, so you can check it for a missing character or a line break.`;
-      this.display();
+      this.redrawIfShown();
       return;
     }
 
@@ -260,7 +305,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     this.licenseRejected = "";
     this.licenseMessage = "";
     await this.plugin.refreshLicense();
-    this.display();
+    this.redrawIfShown();
 
     // The two features Pro is sold on — auto-export and publishing — default to
     // off and stayed off after purchase, with nothing on screen saying so. A
