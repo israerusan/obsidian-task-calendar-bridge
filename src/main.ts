@@ -705,7 +705,8 @@ export default class TaskCalendarBridgePlugin extends Plugin {
 
   /**
    * Every save goes through here, and none can throw: settings-tab toggles, the view's buttons and
-   * onload's licence check all call save without awaiting a failure, and since data.json is written
+   * onload (which writes through store.flush, only if the licence check changed something) all
+   * call it without awaiting a failure, and since data.json is written
    * directly a read-only vault or a full disk really does reject. Unhandled, that aborted onload
    * (the plugin failed to load) and left every toggle looking applied until the next restart.
    * Reported once until a save succeeds again, so a dead disk is not a notice per click.

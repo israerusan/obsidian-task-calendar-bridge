@@ -220,7 +220,10 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     const doc = el.ownerDocument;
     const active = doc.activeElement;
     const place = controlPlace(el, active);
-    const caret = active?.instanceOf(HTMLInputElement) ? [active.selectionStart, active.selectionEnd] : null;
+    // Only a field with a caret: a toggle's hidden checkbox (focused by a click on its label) has
+    // none, and setSelectionRange on it throws, aborting whatever ran the redraw.
+    const caret =
+      active?.instanceOf(HTMLInputElement) && active.selectionStart !== null ? [active.selectionStart, active.selectionEnd] : null;
     // What the user is in the middle of, which the redraw would otherwise drop: text typed in
     // this draw (exactly as typed, a trailing space included), a value a field rejected (shown
     // by its error, whichever kind of field it is), one not yet committed, and a licence key not
@@ -263,7 +266,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     }
     const target = place ? findControl(el, place) : null;
     target?.focus();
-    if (caret && target?.instanceOf(HTMLInputElement)) target.setSelectionRange(caret[0], caret[1]);
+    if (caret && target?.instanceOf(HTMLInputElement) && target.selectionStart !== null) target.setSelectionRange(caret[0], caret[1]);
   }
 
   /** A licence key being pasted as the tab redrew; see display. */
