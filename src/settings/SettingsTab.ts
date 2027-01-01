@@ -137,7 +137,11 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     // carried by its own mark).
     this.containerEl.addEventListener("focusout", (event) => {
       const target = event.target;
-      if (target instanceof Node && target.instanceOf(HTMLElement)) delete target.dataset.tcbEdited;
+      if (!(target instanceof Node) || !target.instanceOf(HTMLElement)) return;
+      // Focus leaving the window (another app), not the field: the edit is not done, and the
+      // field is still where typing resumes, a trailing space included.
+      if (event.relatedTarget === null && !target.ownerDocument.hasFocus()) return;
+      delete target.dataset.tcbEdited;
     });
   }
 

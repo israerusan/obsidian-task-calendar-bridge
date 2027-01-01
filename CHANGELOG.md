@@ -36,7 +36,9 @@ so nothing is duplicated in a calendar you have already imported.
   change you have just made and not yet saved is kept too (a half-synced file is
   ignored), and a settings file that could not be read at startup is picked up
   once it is restored or fixed (or a moment later, if something only had it
-  locked), instead of holding every change until a restart.
+  locked), instead of holding every change until a restart. Starting Obsidian
+  no longer rewrites the settings file when nothing changed, so a device
+  opened before its sync client caught up cannot win with its older copy.
 - **The settings tab rebuilt itself after every change**, dropping keyboard
   focus: Obsidian counted each of the plugin's own saves as a change from
   elsewhere. It now redraws only for a real one. A setting changed on another

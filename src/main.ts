@@ -167,7 +167,13 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       const notice = new Notice(outcome.notice, outcome.unreadable ? 0 : 15000);
       if (outcome.unreadable) this.unreadableNotice = notice;
     }
-    await this.refreshLicense();
+    // Written only if checking the licence changed something: a write on every launch gave a
+    // device that opened before its sync client had pulled the other's file a newer copy of its
+    // stale settings, and a newest-wins client (Syncthing, iCloud) kept that one.
+    this.applyLicense();
+    await this.persist(async () => {
+      await this.store.flush();
+    });
 
     this.statusBar = this.addStatusBarItem();
     this.statusBar.addClass("mod-clickable");
