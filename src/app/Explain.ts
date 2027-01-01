@@ -1,4 +1,4 @@
-import { createUid, explainSkips, explainTask, isTaskLine, parseTasksFromMarkdown, type ExplainOptions, type ExplainRow, type ParseOptions } from "../core";
+import { createUid, explainSkips, explainTask, isTaskLine, isUpcoming, parseTasksFromMarkdown, type ExplainOptions, type ExplainRow, type ParseOptions } from "../core";
 import type { PreviewState } from "./CalendarPreview";
 
 /**
@@ -69,7 +69,7 @@ export function explainLine(input: ExplainLineInput): LineExplanation {
   if (state === "capped") {
     return {
       headline:
-        input.today && (task.endDate ?? task.date) < input.today
+        input.today && !isUpcoming(task, input.today)
           ? `Not in the vault calendar: the free tier exports ${input.freeLimit} dated tasks, upcoming ones first, and this one is already past. Exporting just this note includes it.`
           : `Not in the vault calendar yet: the free tier exports the next ${input.freeLimit} dated tasks, and this one is further out. Exporting just this note includes it.`,
       excluded: true,

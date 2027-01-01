@@ -23,7 +23,7 @@ await build({
 });
 
 const app = await import(`file://${outfile.replace(/\\/g, "/")}`);
-const { entitlements, precheckExport, selectForExport, buildCalendar, planReport, summariseExport } = app;
+const { entitlements, precheckExport, selectForExport, buildCalendar, planPublish, planReport, summariseExport } = app;
 
 const coreOut = path.join(os.tmpdir(), `task-calendar-app-core-${Date.now()}.mjs`);
 await build({
@@ -296,13 +296,18 @@ const settings = (over = {}) => ({
 
   const alive = { alive: () => true };
 
+  // Calendars this plugin wrote carry its PRODID; the writer only ever replaces those.
+  const ownIcs = (body) => `BEGIN:VCALENDAR\r\nPRODID:-//Task Calendar Bridge//EN\r\nX:${body}\r\nEND:VCALENDAR\r\n`;
+  const ICS_A = ownIcs("A");
+  const ICS_B = ownIcs("B");
+
   // Unchanged content and the file still present: no write. This is what stops an editing
   // session churning every sync client and making all subscribers re-download the same file.
   {
     const vault = makeVault();
     const writer = new CalendarWriter(vault.port, makeExternal().port, alive, owned());
-    assert.deepEqual(await writer.writeToVault("Calendar/tasks.ics", "ICS-A", "ICS-A"), { wrote: true });
-    assert.deepEqual(await writer.writeToVault("Calendar/tasks.ics", "ICS-A", "ICS-A"), { wrote: false });
+    assert.deepEqual(await writer.writeToVault("Calendar/tasks.ics", ICS_A, ICS_A), { wrote: true });
+    assert.deepEqual(await writer.writeToVault("Calendar/tasks.ics", ICS_A, ICS_A), { wrote: false });
     assert.equal(vault.log.writes.length, 1, "an identical calendar must not be rewritten");
   }
 
@@ -311,9 +316,9 @@ const settings = (over = {}) => ({
   {
     const vault = makeVault();
     const writer = new CalendarWriter(vault.port, makeExternal().port, alive, owned());
-    await writer.writeToVault("Calendar/tasks.ics", "ICS-A", "ICS-A");
+    await writer.writeToVault("Calendar/tasks.ics", ICS_A, ICS_A);
     vault.files.delete("Calendar/tasks.ics");
-    assert.deepEqual(await writer.writeToVault("Calendar/tasks.ics", "ICS-A", "ICS-A"), { wrote: true }, "a deleted calendar must be rewritten");
+    assert.deepEqual(await writer.writeToVault("Calendar/tasks.ics", ICS_A, ICS_A), { wrote: true }, "a deleted calendar must be rewritten");
   }
 
   // Unchanged tasks, but the file on disk was rewritten by someone else — a sync client, another
@@ -322,13 +327,13 @@ const settings = (over = {}) => ({
   {
     const vault = makeVault();
     const writer = new CalendarWriter(vault.port, makeExternal().port, alive, owned());
-    await writer.writeToVault("Calendar/tasks.ics", "ICS-A", "ICS-A");
-    vault.files.set("Calendar/tasks.ics", "ICS-A, edited by someone else");
-    assert.deepEqual(await writer.writeToVault("Calendar/tasks.ics", "ICS-A", "ICS-A"), { wrote: true }, "a changed file is rewritten");
-    assert.equal(vault.files.get("Calendar/tasks.ics"), "ICS-A");
+    await writer.writeToVault("Calendar/tasks.ics", ICS_A, ICS_A);
+    vault.files.set("Calendar/tasks.ics", ownIcs("A, edited by someone else"));
+    assert.deepEqual(await writer.writeToVault("Calendar/tasks.ics", ICS_A, ICS_A), { wrote: true }, "a changed file is rewritten");
+    assert.equal(vault.files.get("Calendar/tasks.ics"), ICS_A);
 
     // What a sync client does to line endings and a BOM is not a change worth rewriting for.
-    const crlf = "BEGIN:VCALENDAR\r\nX:1\r\nEND:VCALENDAR\r\n";
+    const crlf = "BEGIN:VCALENDAR\r\nPRODID:-//Task Calendar Bridge//EN\r\nX:1\r\nEND:VCALENDAR\r\n";
     await writer.writeToVault("Calendar/tasks.ics", crlf, crlf);
     vault.files.set("Calendar/tasks.ics", "\uFEFF" + crlf.replace(/\r\n/g, "\n"));
     const before = vault.log.writes.length;
@@ -340,9 +345,21 @@ const settings = (over = {}) => ({
   {
     const vault = makeVault();
     const writer = new CalendarWriter(vault.port, makeExternal().port, alive, owned());
-    await writer.writeToVault("Calendar/tasks.ics", "ICS-A", "ICS-A");
-    await writer.writeToVault("Calendar/tasks.ics", "ICS-B", "ICS-B");
+    await writer.writeToVault("Calendar/tasks.ics", ICS_A, ICS_A);
+    await writer.writeToVault("Calendar/tasks.ics", ICS_B, ICS_B);
     assert.equal(vault.log.writes.length, 2);
+  }
+
+  // Once ours is no proof of ours now: a path we wrote to, since replaced by another app's
+  // calendar, is refused like any other foreign file.
+  {
+    const vault = makeVault();
+    const writer = new CalendarWriter(vault.port, makeExternal().port, alive, owned());
+    await writer.writeToVault("Calendar/tasks.ics", ICS_A, ICS_A);
+    const foreign = "BEGIN:VCALENDAR\r\nPRODID:-//Google Inc//Google Calendar//EN\r\nEND:VCALENDAR\r\n";
+    vault.files.set("Calendar/tasks.ics", foreign);
+    await assert.rejects(() => writer.writeToVault("Calendar/tasks.ics", ICS_B, ICS_B), /was not created by this plugin/);
+    assert.equal(vault.files.get("Calendar/tasks.ics"), foreign, "the other app's calendar is left untouched");
   }
 
   // A file we did not create is never overwritten — this guard exists because a typo in the
@@ -359,6 +376,20 @@ const settings = (over = {}) => ({
     const vault = makeVault({ "Calendar/tasks.ics": "BEGIN:VCALENDAR\r\nPRODID:-//Task Calendar Bridge//EN\r\nEND:VCALENDAR\r\n" });
     const writer = new CalendarWriter(vault.port, makeExternal().port, alive, owned());
     assert.deepEqual(await writer.writeToVault("Calendar/tasks.ics", "ICS", "sig"), { wrote: true });
+  }
+
+  // The rule is the file's content, not a substring: another app's calendar that merely mentions
+  // the plugin is not ours, and an empty file (a crash mid-write) or one with a BOM is.
+  {
+    const google = "BEGIN:VCALENDAR\r\nPRODID:-//Google Inc//Google Calendar//EN\r\nBEGIN:VEVENT\r\nSUMMARY:Set up Task Calendar Bridge\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const vault = makeVault({ "Calendar/tasks.ics": google });
+    const writer = new CalendarWriter(vault.port, makeExternal().port, alive, owned());
+    await assert.rejects(() => writer.writeToVault("Calendar/tasks.ics", ICS_A, ICS_A), /was not created by this plugin/);
+  }
+  for (const contents of ["", "\uFEFF" + ICS_A.replace(/\r\n/g, "\n")]) {
+    const vault = makeVault({ "Calendar/tasks.ics": contents });
+    const writer = new CalendarWriter(vault.port, makeExternal().port, alive, owned());
+    assert.deepEqual(await writer.writeToVault("Calendar/tasks.ics", ICS_B, ICS_B), { wrote: true }, JSON.stringify(contents.slice(0, 12)));
   }
 
   // Parent folders are created, in order, and only when missing.
@@ -512,11 +543,31 @@ const settings = (over = {}) => ({
   {
     const vault = makeVault();
     const writer = new CalendarWriter(vault.port, makeExternal().port, alive, owned());
-    await writer.writeToVault("Calendar/tasks.ics", "ICS", "sig");
+    await writer.writeToVault("Calendar/tasks.ics", ICS_A, "sig");
     writer.forget();
-    await writer.writeToVault("Calendar/tasks.ics", "ICS", "sig");
+    await writer.writeToVault("Calendar/tasks.ics", ICS_A, "sig");
     assert.equal(vault.log.writes.length, 2, "a fresh instance must not trust a previous one's memory");
   }
+}
+
+// --- planPublish: what an export does about the published copy -------------------------------
+{
+  const pro = { publish: true, publishIsInert: false };
+  const lapsed = { publish: false, publishIsInert: true };
+  const free = { publish: false, publishIsInert: false };
+  const desktopFailure = { at: "2026-12-30T10:00:00.000Z", path: "Calendar/tasks.ics", eventCount: 3, publishError: "EACCES" };
+  const input = (over) => ({ rights: pro, supported: true, previous: null, path: "Calendar/tasks.ics", inertMessage: "stopped", ...over });
+
+  assert.deepEqual(planPublish(input({ rights: lapsed })), { kind: "inert", error: "stopped" }, "lapsed Pro: nothing published, and the record says so");
+  assert.deepEqual(planPublish(input({})), { kind: "publish" }, "a desktop with Pro publishes");
+  assert.deepEqual(planPublish(input({ rights: free, supported: false })), { kind: "publish" }, "free, on a phone: nothing to carry (the writer does nothing)");
+  assert.deepEqual(
+    planPublish(input({ supported: false, previous: desktopFailure, path: "calendar/TASKS.ics" })),
+    { kind: "carry", error: "EACCES" },
+    "a phone keeps the desktop's failure for the same calendar, whatever the case"
+  );
+  assert.deepEqual(planPublish(input({ supported: false, previous: { ...desktopFailure, path: "Other.ics" } })), { kind: "carry", error: undefined }, "another calendar's verdict is not carried");
+  assert.deepEqual(planPublish(input({ supported: false, previous: { ...desktopFailure, error: "boom" } })), { kind: "carry", error: undefined }, "a failed vault export's record says nothing about publishing");
 }
 
 // --- The lane: one thing at a time, newest request wins -----------------------

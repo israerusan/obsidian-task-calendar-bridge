@@ -64,7 +64,9 @@ export function buildPreview(input: PreviewInput): CalendarPreview {
   const claimed = new Set<string>();
   const items: PreviewItem[] = [];
   let duplicates = 0;
-  const span = (task: CalendarTask): number => Math.max(0, daysBetween(task.date, lastEventDay(task, input.options.defaultDurationMinutes)));
+  // The zone a calendar app will show these times in: the chosen one, or (floating) the viewer's.
+  const viewZone = input.options.timeMode === "zoned" && input.options.timeZone ? input.options.timeZone : Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const span = (task: CalendarTask): number => Math.max(0, daysBetween(task.date, lastEventDay(task, input.options.defaultDurationMinutes, viewZone)));
   for (const task of selected.tasks) {
     const uid = createUid(task);
     if (claimed.has(uid)) {

@@ -1,4 +1,4 @@
-import { matchesSignature } from "../core";
+import { isOwnCalendar, matchesSignature } from "../core";
 import type { ExternalStore, FileStore, Lifecycle } from "./ports";
 
 /**
@@ -40,8 +40,9 @@ export class CalendarWriter {
     private readonly external: ExternalStore,
     private readonly lifecycle: Lifecycle,
     /**
-     * Paths this plugin created. Persisted by the caller, because a reinstall loses the record
-     * and the file is still ours — see `assertSafeTarget`.
+     * Paths this plugin has written. Recorded, not trusted: whether a file may be replaced is
+     * decided by its contents (assertSafeTarget). The record survives as the "this vault has
+     * used the plugin before" signal the welcome check reads.
      */
     private readonly ownedPaths: { has(path: string): boolean; add(path: string): void }
   ) {}
@@ -134,16 +135,17 @@ export class CalendarWriter {
     }
   }
 
-  /** Refuse to overwrite a file this plugin did not create. */
+  /**
+   * Refuse to overwrite a file this plugin did not create.
+   *
+   * Decided by what the file holds NOW, every time: having written to a path once (ownedPaths)
+   * proves nothing about the file there today, which another app or an import may have replaced.
+   * Our PRODID is the proof, and the same rule guards the published copy (isOwnCalendar).
+   */
   private async assertSafeTarget(path: string): Promise<void> {
-    if (this.ownedPaths.has(path)) return;
     if (!(await this.vault.exists(path))) return;
-
-    // Ownership records live in data.json; a reinstall loses them. A file that is already one of
-    // our calendars is still ours, so read before refusing.
     try {
-      const existing = await this.vault.read(path);
-      if (existing.startsWith("BEGIN:VCALENDAR") && existing.includes("Task Calendar Bridge")) return;
+      if (isOwnCalendar(await this.vault.read(path))) return;
     } catch {
       // Unreadable means we cannot prove it is ours, so fall through and refuse.
     }

@@ -79,7 +79,11 @@ const ERROR_CATEGORIES: Array<[RegExp, string]> = [
   [/no publish folder|set a publish folder/i, "publish folder not set"],
   [/not an absolute folder path/i, "publish folder not absolute"],
   [/only works on desktop|cannot write outside the vault/i, "publishing unavailable on this device"],
-  [/is a pro feature and is no longer running/i, "publishing stopped: licence inactive"],
+  [/pro is no longer active, so the published copy/i, "publishing stopped: licence inactive"],
+  [/was not written by task calendar bridge/i, "publish target belongs to another file"],
+  [/is published by another vault/i, "publish target belongs to another vault"],
+  [/could not check .* before replacing it/i, "publish target unreadable"],
+  [/would publish to the same file/i, "output paths publish to the same file"],
   [/could not write to/i, "publish write failed"],
 ];
 

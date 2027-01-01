@@ -101,6 +101,12 @@ export function formatUtcStamp(date: Date): string {
  * Returns undefined when the zone is not recognised by the runtime.
  */
 export function formatZonedDateTimeAsUtc(date: string, time: string, timeZone: string): string | undefined {
+  const ms = zonedWallToUtcMs(date, time, timeZone);
+  return ms === undefined ? undefined : formatUtcStamp(new Date(ms));
+}
+
+/** The UTC instant (ms) of a wall-clock time in an IANA zone; undefined for a zone the runtime rejects. */
+export function zonedWallToUtcMs(date: string, time: string, timeZone: string): number | undefined {
   const [year, month, day] = date.split("-").map(Number);
   const [hour, minute] = time.split(":").map(Number);
   const wallAsUtc = Date.UTC(year, month - 1, day, hour, minute, 0);
@@ -121,14 +127,22 @@ export function formatZonedDateTimeAsUtc(date: string, time: string, timeZone: s
 
   // Ambiguous (autumn fall-back): the wall time happens twice. Take the earlier
   // instant, which is what Temporal, dateutil, and calendar clients all do.
-  if (aValid && bValid) return formatUtcStamp(new Date(Math.min(candidateA, candidateB)));
-  if (aValid) return formatUtcStamp(new Date(candidateA));
-  if (bValid) return formatUtcStamp(new Date(candidateB));
+  if (aValid && bValid) return Math.min(candidateA, candidateB);
+  if (aValid) return candidateA;
+  if (bValid) return candidateB;
 
   // Neither is valid: the wall time falls in a spring-forward gap and does not
   // exist. The pre-transition offset lands just after the gap, so the event
   // shifts forward — the convention every calendar client follows.
-  return formatUtcStamp(new Date(candidateA));
+  return candidateA;
+}
+
+/** The wall-clock date (YYYY-MM-DD) and time (HH:MM) of a UTC instant in an IANA zone. */
+export function utcMsToZonedWall(ms: number, timeZone: string): { date: string; time: string } | undefined {
+  const offset = zoneOffsetMinutes(ms, timeZone);
+  if (offset === undefined) return undefined;
+  const wall = new Date(ms + offset * 60_000).toISOString();
+  return { date: wall.slice(0, 10), time: wall.slice(11, 16) };
 }
 
 const DAY_MS = 86_400_000;

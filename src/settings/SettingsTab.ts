@@ -536,6 +536,21 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
 
     new Setting(containerEl).setName("Live calendar publishing").setHeading();
 
+    // Pro lapsed with publishing still on: the toggle below is locked, so without this the only
+    // advice ("turn it off") pointed at a switch that was not there, on every device.
+    if (!this.plugin.settings.isPro && this.plugin.settings.publishEnabled) {
+      new Setting(containerEl)
+        .setName("Publishing is still switched on")
+        .setDesc("Pro is no longer active, so the published copy has stopped updating. Turn it off to clear the warning, or reactivate Pro.")
+        .addButton((button) =>
+          button.setButtonText("Turn off publishing").onClick(async () => {
+            this.plugin.settings.publishEnabled = false;
+            await this.plugin.saveSettings();
+            this.display();
+          })
+        );
+    }
+
     // Writing outside the vault needs Node's fs, which mobile does not have.
     // Offering a working-looking toggle there meant the only way to find out was
     // an export failing with "publishing only works on desktop".

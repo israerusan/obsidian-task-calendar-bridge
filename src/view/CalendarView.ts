@@ -259,14 +259,21 @@ export class TaskCalendarView extends ItemView {
       // subscribe to — has stopped updating. Green would be a lie.
       // On a phone the failure is the desktop's, carried over, and retrying here cannot publish.
       const here = isPublishSupported();
-      state = {
-        cls: "is-error",
-        text: "Publishing failed",
-        detail: here
-          ? `The vault file is written, but the published copy is not: ${snapshot.lastExport.publishError} Click to try again.`
-          : `Your desktop reported that publishing failed: ${snapshot.lastExport.publishError} Fix it there; this device cannot publish.`,
-        action: here ? exportNow : report,
-      };
+      const lastReport = (): void => this.host.showLastReport();
+      if (!this.host.settings.isPro) {
+        // Lapsed Pro with publishing still on: not a failure to retry, a switch to turn off.
+        state = { cls: "is-stale", text: "Publishing stopped", detail: `${snapshot.lastExport.publishError}`, action: lastReport };
+      } else {
+        state = {
+          cls: "is-error",
+          text: "Publishing failed",
+          detail: here
+            ? `The vault file is written, but the published copy is not: ${snapshot.lastExport.publishError} Click to try again.`
+            : `Your desktop reported that publishing failed: ${snapshot.lastExport.publishError} Fix it there; this device cannot publish.`,
+          // The persisted record carries the publish error; the live preview report does not.
+          action: here ? exportNow : lastReport,
+        };
+      }
     } else if (snapshot.file === "unreadable") {
       state = {
         cls: "is-error",

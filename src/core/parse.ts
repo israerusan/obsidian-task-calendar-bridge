@@ -197,11 +197,16 @@ export function selectUpcoming(tasks: CalendarTask[], limit: number, today: stri
   const upcoming: CalendarTask[] = [];
   const past: CalendarTask[] = [];
   for (const task of sorted) {
-    (compareDates(effectiveEnd(task), today) >= 0 ? upcoming : past).push(task);
+    (isUpcoming(task, today) ? upcoming : past).push(task);
   }
   if (upcoming.length >= limit) return upcoming.slice(0, Math.max(0, limit));
   // Top up with the most recent past tasks rather than exporting a thin calendar.
   return [...upcoming, ...past.reverse()].slice(0, Math.max(0, limit));
+}
+
+/** The free tier's one rule for "upcoming": the task has not ended before today. Explain reuses it. */
+export function isUpcoming(task: CalendarTask, today: string): boolean {
+  return compareDates(effectiveEnd(task), today) >= 0;
 }
 
 function effectiveEnd(task: CalendarTask): string {

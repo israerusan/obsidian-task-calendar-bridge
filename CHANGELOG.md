@@ -3,13 +3,67 @@
 All notable changes to Task Calendar Bridge are documented here. This project
 follows [Semantic Versioning](https://semver.org/).
 
-## [1.3.1] - 2026-11-22
+## [1.3.1] - 2026-12-31
 
-A fixes-only release from an outside review (Grok, GitHub Copilot and Codex).
-Event identity is untouched: no event changes UID, so nothing is duplicated in a
-calendar you have already imported.
+A fixes-only release from repeated rounds of outside review (Grok, GitHub
+Copilot, Codex and Claude). Event identity is untouched: no event changes UID,
+so nothing is duplicated in a calendar you have already imported.
+
+### Changed
+
+- **Publishing only ever replaces a calendar this plugin wrote.** If the
+  publish folder already holds a file of the same name that is not one of our
+  calendars (another app's feed, an export you kept), it is left alone and the
+  export says so. The same check now guards the file in the vault every time,
+  not just the first time: a path the plugin once wrote to, since replaced by
+  another app's calendar, is no longer overwritten.
+- **Two vaults can no longer swap each other's published feed.** Each
+  calendar now names the vault it came from (one extra
+  `X-TASK-CALENDAR-BRIDGE-VAULT` line, ignored by calendar apps). Two vaults
+  publishing to one folder under the same file name used to replace each
+  other's events on every export; the second is now refused with a notice.
+- **Output paths that would publish to the same file are refused.** The
+  published name flattens the vault path (`Calendar/tasks.ics` becomes
+  `Calendar-tasks.ics`), so a current-note path of `Calendar-tasks.ics` made
+  every one-note export replace the subscribed whole-vault feed.
 
 ### Fixed
+
+- **A failed settings save could stop the plugin from loading.** Settings are
+  now written directly, so a read-only or full disk is reported instead of
+  being swallowed; but one such failure at startup aborted loading, and the
+  toggles in settings looked applied while lasting only until a restart. Every
+  save now reports a failure once, and nothing depends on it succeeding.
+- **Remove license with publishing on left a permanent red warning** that
+  pointed at a locked toggle. A **Turn off publishing** button now appears
+  under *Live calendar publishing* whenever Pro has ended with publishing on,
+  and the view says "Publishing stopped" rather than offering a retry that
+  cannot work.
+- **Events across a daylight-saving change.** The sidebar calendar measured a
+  timed event's length in clock time, so 23:30 plus 24 hours on the night
+  the clocks spring forward stopped a day early. It now uses elapsed time,
+  exactly as the file does. An event past midnight continues onto the next day
+  in the view, as it does in your calendar app.
+- **A note moved into an excluded folder stayed in the calendar.**
+- **A one-note export replaced the vault calendar's status**, so a failed
+  vault export or publish read as fine in the status bar, settings and view.
+  *Show last export report* now shows the latest attempt, including a failed
+  one-note export.
+- **A note deleted during an export failed the whole export.**
+- **A file the plugin could not read to check** (a sync client or antivirus
+  holding it) was reported as "not written by Task Calendar Bridge". It is now
+  reported as unreadable, with its error code, and *Copy diagnostics*
+  categorises all of the new refusals.
+- **On a phone, "Publishing failed" opened a report that did not mention
+  publishing.** It now opens the last export report, and the desktop's failure
+  is described as the desktop's.
+- **The report said "Every dated task was exported" under its own "15 were
+  left out".** The status-bar age now refreshes every minute.
+- **Excluded folders stayed in force, invisibly, after Pro lapsed.** They are
+  shown and can be cleared.
+- *Explain calendar event* gives the right reason for a capped past task, and
+  says so when its note is gone. Week-number and week-start toggles no longer
+  rebuild the calendar preview.
 
 - **Wrong daylight-saving dates in a few fixed time zones.** The yearly rule
   written into the file was checked against three years only, and four zones

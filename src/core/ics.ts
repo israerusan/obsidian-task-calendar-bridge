@@ -1,4 +1,4 @@
-import { addDays, compactDate, formatFloatingDateTime, formatUtcStamp, formatZonedDateTimeAsUtc } from "./dates";
+import { addDays, compactDate, formatFloatingDateTime, formatUtcStamp, formatZonedDateTimeAsUtc, utcMsToZonedWall, zonedWallToUtcMs } from "./dates";
 import { buildZoneDefinition } from "./timezone";
 import type { CalendarTask, IcsOptions } from "./types";
 
@@ -19,11 +19,21 @@ export const PRODUCT_ID = "-//Task Calendar Bridge//EN";
  * (another app's feed, an export the user kept) must never be replaced. An empty file, what a
  * crash mid-write leaves, is ours to repair.
  */
-export function isOwnCalendar(text: string): boolean {
+export function isOwnCalendar(text: string, vaultName?: string): boolean {
   const body = text.replace(/^\uFEFF/, "");
   if (body.trim() === "") return true;
-  return body.split(/\r?\n/).some((line) => line === `PRODID:${PRODUCT_ID}`);
+  const lines = body.split(/\r?\n/);
+  if (!lines.some((line) => line === `PRODID:${PRODUCT_ID}`)) return false;
+  if (vaultName === undefined) return true;
+  // Ours, but from which vault? Two vaults publishing to one folder with the default output path
+  // target one file, and each export would silently swap the other vault's events out. A file
+  // from before the marker existed (no line) is still taken as this vault's.
+  const mark = lines.find((line) => line.startsWith(`${VAULT_MARK}:`));
+  return mark === undefined || mark === `${VAULT_MARK}:${escapeIcsText(vaultName)}`;
 }
+
+/** The vault a calendar was generated from, so a shared publish folder can tell two vaults apart. */
+export const VAULT_MARK = "X-TASK-CALENDAR-BRIDGE-VAULT";
 
 export function generateIcsCalendar(tasks: CalendarTask[], options: IcsOptions, now: Date = new Date()): IcsResult {
   const stamp = formatUtcStamp(now);
@@ -34,6 +44,7 @@ export function generateIcsCalendar(tasks: CalendarTask[], options: IcsOptions, 
     "CALSCALE:GREGORIAN",
     `X-WR-CALNAME:${escapeIcsText(options.calendarName)}`,
   ];
+  if (options.vaultName) lines.push(`${VAULT_MARK}:${escapeIcsText(options.vaultName)}`);
   // No METHOD: it declares an iTIP scheduling message, which requires an
   // ORGANIZER this calendar has no business inventing (RFC 5545 §3.7.2).
   if (options.timeMode === "zoned" && options.timeZone) {
@@ -296,11 +307,21 @@ function timedEnd(task: CalendarTask, minutes: number): { date: string; time: st
  * next day; one ending at exactly midnight does not). The sidebar view draws from this, so it
  * can never show a shorter event than the calendar app does.
  */
-export function lastEventDay(task: CalendarTask, defaultDurationMinutes: number): string {
+export function lastEventDay(task: CalendarTask, defaultDurationMinutes: number, timeZone?: string): string {
   if (!task.startTime) return task.endDate && task.endDate > task.date ? task.endDate : task.date;
-  const end = timedEnd(task, eventMinutes(task, defaultDurationMinutes));
+  const minutes = eventMinutes(task, defaultDurationMinutes);
+  // A single-day event is written as DURATION, which is ELAPSED time: across a DST change
+  // 23:30 + 24h ends at 00:30 two days on, not 23:30 the next day. A multi-day one is written
+  // as a wall-clock DTEND, so wall-clock arithmetic is exactly right for it.
+  const elapsed = !(task.endDate && task.endDate !== task.date) && timeZone ? zonedEnd(task.date, task.startTime, minutes, timeZone) : undefined;
+  const end = elapsed ?? timedEnd(task, minutes);
   const last = end.time === "00:00" && end.date > task.date ? addDays(end.date, -1) : end.date;
   return last > task.date ? last : task.date;
+}
+
+function zonedEnd(date: string, time: string, minutes: number, timeZone: string): { date: string; time: string } | undefined {
+  const start = zonedWallToUtcMs(date, time, timeZone);
+  return start === undefined ? undefined : utcMsToZonedWall(start + minutes * 60_000, timeZone);
 }
 
 function addMinutes(date: string, time: string, minutes: number): { date: string; time: string } {

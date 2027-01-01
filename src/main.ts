@@ -29,6 +29,7 @@ import {
   TaskLane,
   CalendarWriter,
   entitlements,
+  planPublish,
   planReport,
   precheckExport,
   selectForExport,
@@ -58,6 +59,9 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   private saveLane!: TaskLane;
   private statusBar?: HTMLElement;
   private lastReport: ExportReport | null = null;
+  /** The latest attempt's failure, any scope; "Show last export report" shows it, not an older success. */
+  private lastFailure: string | null = null;
+  private saveFailureShown = false;
   private notes!: ParseIndex;
   /** Owns both destinations, and the one rule they share. */
   private writer!: CalendarWriter;
@@ -110,7 +114,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       {
         available: () => isPublishSupported(),
         read: (fullPath) => readPublishedFile(fullPath),
-        write: (folder, fileName, contents, alive) => publishCalendar(folder, fileName, contents, alive),
+        write: (folder, fileName, contents, alive) => publishCalendar(folder, fileName, contents, alive, this.app.vault.getName()),
       },
       { alive: () => !this.unloaded },
       {
@@ -523,21 +527,18 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       // A failure carried from the desktop (see below) is kept in the record, not announced
       // by every export on this device as if it had just failed here.
       let carried = false;
-      const inert = this.describeInertPublish();
-      if (inert) {
-        publishError = inert;
-      } else if (this.entitlements().publish && !isPublishSupported()) {
-        // This device cannot publish (see publishCalendarCopy), so it knows nothing new about the
-        // published copy. Recording "no publish error" would erase a failure the desktop reported
-        // — and the record syncs back, so the desktop would show a clean feed that is still stale.
-        // Carry the last verdict forward until a device that can publish replaces it.
-        const previous = this.settings.lastExport;
-        // isSameFile, not ===: the vault folds case and Unicode form, so `calendar/tasks.ics` typed on
-        // the phone is the desktop's `Calendar/tasks.ics`, and its failure must survive.
-        if (previous && !previous.error && isSameFile(previous.path, check.path)) {
-          publishError = previous.publishError;
-          carried = publishError !== undefined;
-        }
+      const step = planPublish({
+        rights: this.entitlements(),
+        supported: isPublishSupported(),
+        previous: this.settings.lastExport,
+        path: check.path,
+        inertMessage: this.describeInertPublish() ?? "",
+      });
+      if (step.kind === "inert") {
+        publishError = step.error;
+      } else if (step.kind === "carry") {
+        publishError = step.error;
+        carried = publishError !== undefined;
       } else {
         // Tracked separately from the vault write. Deriving "does the published
         // copy need updating?" from "did the vault file change?" would skip the
@@ -563,6 +564,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
         publishError,
       });
       this.lastReport = report;
+      this.lastFailure = null;
       // The persisted record (status bar, settings tab, the view's pill, the phone's publish
       // carry) is the VAULT calendar's. A one-note export replaced it, so a vault export that
       // had failed, or a feed that wasn't publishing, read as fine everywhere.
@@ -583,15 +585,9 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     }
     if (scope === "current note") return; // nothing persisted to save
 
-    // Outside the try on purpose. The calendar file has already been written and
-    // published correctly by this point, so a data.json write failure — a vault
-    // in OneDrive holding the file open is enough — must not be reported as a
-    // failed export, and must not discard the report of a run that succeeded.
-    try {
-      await this.saveSettings();
-    } catch (error) {
-      new Notice(`Task Calendar Bridge wrote the calendar, but could not save its own record of it: ${describeError(error)}`, 10000);
-    }
+    // Outside the try on purpose: the calendar is already written, so a data.json failure must
+    // not be reported as a failed export. saveSettings reports its own failures and never throws.
+    await this.saveSettings();
   }
 
   private async fail(scope: string, path: string, message: string): Promise<void> {
@@ -600,6 +596,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     // Drop the stale report: showing the last *successful* run right after a
     // failure is worse than showing nothing.
     this.lastReport = null;
+    this.lastFailure = message;
     // A one-note export's failure is told (below) but never replaces the vault calendar's record.
     if (scope === "current note") {
       new Notice(`Task Calendar Bridge: ${message}`, 10000);
@@ -644,10 +641,34 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   }
 
   async saveSettings(): Promise<void> {
-    await this.store.save();
-    // Most settings change what the calendar view shows: the time mode, the folder filters,
-    // a Pro toggle that turns repeats on, the licence itself.
-    this.invalidatePreview();
+    try {
+      await this.persist();
+    } finally {
+      // Most settings change what the calendar view shows: the time mode, the folder filters,
+      // a Pro toggle that turns repeats on, the licence itself. In memory they changed either way.
+      this.invalidatePreview();
+    }
+  }
+
+  /**
+   * Every save goes through here, and none can throw: settings-tab toggles, the view's buttons and
+   * onload's licence check all call save without awaiting a failure, and since data.json is written
+   * directly a read-only vault or a full disk really does reject. Unhandled, that aborted onload
+   * (the plugin failed to load) and left every toggle looking applied until the next restart.
+   * Reported once until a save succeeds again, so a dead disk is not a notice per click.
+   */
+  private async persist(write: () => Promise<void> = () => this.store.save()): Promise<void> {
+    try {
+      await write();
+      this.saveFailureShown = false;
+    } catch (error) {
+      if (this.saveFailureShown) return;
+      this.saveFailureShown = true;
+      new Notice(
+        `Task Calendar Bridge could not save its settings, so changes last only until Obsidian restarts: ${describeError(error)}`,
+        10000
+      );
+    }
   }
 
   /**
@@ -656,8 +677,11 @@ export default class TaskCalendarBridgePlugin extends Plugin {
    * is a walk over every note plus a full calendar build, on every toggle.
    */
   async saveViewSettings(): Promise<void> {
-    await this.store.save();
-    this.refreshCalendarViews();
+    try {
+      await this.persist();
+    } finally {
+      this.refreshCalendarViews();
+    }
   }
 
   saveSettingsSoon(): void {
@@ -671,7 +695,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
    * which is what "auto" promises. Not on every save: exports save settings themselves.
    */
   async flushSettings(): Promise<void> {
-    await this.store.flush();
+    await this.persist(() => this.store.flush());
     if (this.entitlements().autoExport) this.exportLane.schedule();
   }
 
@@ -714,7 +738,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   private describeInertPublish(): string | undefined {
     if (!this.entitlements().publishIsInert) return undefined;
     const target = this.settings.publishPath.trim();
-    return `Publishing outside the vault is a Pro feature and is no longer running${target ? `, so the copy in ${target} is out of date` : ""}. Turn off "Publish outside the vault", or reactivate Pro.`;
+    return `Pro is no longer active, so the published copy${target ? ` in ${target}` : ""} has stopped updating. Reactivate Pro, or use "Turn off publishing" in Task Calendar Bridge's settings.`;
   }
 
   /** The settings, expressed as the filter `shouldIncludeNote` understands. */
@@ -742,6 +766,17 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     // reporting a "publishing failed" on every single export.
     // (runExportSteps already branches on this; kept so the method is safe on its own.)
     if (!isPublishSupported()) return undefined;
+    // The published name flattens the vault path ("Calendar/tasks.ics" → "Calendar-tasks.ics"),
+    // so two different outputs can land on one file, and a one-note export would replace the
+    // subscribed whole-vault feed. Changing the mapping would move every subscriber's URL, so a
+    // colliding publish is refused instead.
+    const published = (path: string): string => normalizePath(path).replace(/\//g, "-").toLowerCase();
+    const other = isSameFile(vaultPath, this.settings.vaultOutputPath) ? this.settings.currentNoteOutputPath : this.settings.vaultOutputPath;
+    if (!isSameFile(other, vaultPath) && published(other) === published(vaultPath)) {
+      throw new Error(
+        `${vaultPath} and ${other} would publish to the same file. Rename one of the two output paths in Task Calendar Bridge's settings.`
+      );
+    }
     return this.writer.publish({ folder: this.settings.publishPath, fileName: vaultPath.replace(/\//g, "-") }, ics, signature);
   }
 
@@ -790,6 +825,12 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     // Rebuilt from the persisted record when the in-memory one is gone. Telling
     // a user "run an export first" right after the settings tab told them two
     // tasks were skipped is the worst possible moment to lose the report.
+    // The latest attempt failed (a one-note export's failure is kept only here): say so, rather
+    // than showing an older, successful run as if it were the last one.
+    if (this.lastFailure) {
+      new Notice(`The last calendar export failed: ${this.lastFailure}`, 10000);
+      return;
+    }
     const report = this.lastReport ?? this.reportFromSettings();
     if (!report) {
       // A failed export has no report, but the failure is exactly what the user came to see.

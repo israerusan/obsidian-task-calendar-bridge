@@ -29,7 +29,7 @@ export const RELEASE_NOTES: ReleaseNotes[] = [
     highlights: [
       {
         title: "Publishing fixes",
-        body: "A published calendar overwritten by another device is now repaired on the next export, and a phone no longer reports a publishing failure for a setting switched on at your desktop.",
+        body: "Publishing only ever replaces a calendar this plugin wrote, two vaults can no longer overwrite each other's feed, and a phone no longer reports a publishing failure for a setting switched on at your desktop.",
       },
       {
         title: "Time-zone fixes",

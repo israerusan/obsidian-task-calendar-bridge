@@ -247,6 +247,17 @@ const md = (lines) => lines.join("\n");
   assert.equal(days.has("2026-10-22"), false);
 }
 
+{
+  // DURATION is elapsed time. In New York, 23:30 on 7 March 2026 plus 24 hours ends at 00:30 on
+  // the 9th, because the clock springs forward on the 8th: the view must show it on the 9th too.
+  const parsed = parseTasksFromMarkdown("- [ ] Vigil [due:: 2026-03-07] [start:: 23:30] [duration:: 24h]", "Dst.md", PRO);
+  const zoned = { ...OPTIONS, timeMode: "zoned", timeZone: "America/New_York" };
+  const preview = buildPreview({ tasks: parsed.tasks, skipped: [], rights: entitlements(settings({ isPro: true })), today, options: zoned, vaultName: "Vault", now: FROZEN });
+  const days = entriesByDay(preview.items, "2026-03-07", "2026-03-10");
+  assert.deepEqual(days.get("2026-03-09")?.map((e) => e.kind), ["continues"], "the spring-forward hour pushes the end into the 9th");
+  assert.equal(days.has("2026-03-10"), false);
+}
+
 // --- SharedResult: one computation at a time, never a stale answer -------------------------
 
 {

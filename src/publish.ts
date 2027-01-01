@@ -41,7 +41,13 @@ export function isPublishSupported(): boolean {
  * would otherwise go on to rename an older calendar over the one a freshly loaded instance had
  * just published to the same place.
  */
-export async function publishCalendar(folder: string, fileName: string, contents: string, alive: () => boolean = () => true): Promise<string | undefined> {
+export async function publishCalendar(
+  folder: string,
+  fileName: string,
+  contents: string,
+  alive: () => boolean = () => true,
+  vaultName?: string
+): Promise<string | undefined> {
   const target = folder.trim();
   if (!target) throw new Error("Set a publish folder first.");
   // A relative path would resolve against the process working directory, which
@@ -81,9 +87,20 @@ export async function publishCalendar(folder: string, fileName: string, contents
     // hold a file of that name (another app's feed, an export they kept); renaming over it
     // would destroy it with no undo. A missing file is fine; one that can't be read is refused.
     const existing = await readExisting(fs, fullPath);
-    if (existing === UNREADABLE || (existing !== undefined && !isOwnCalendar(existing))) {
+    if (typeof existing === "object") {
+      // Could not be read (a sync client or antivirus holding it): not proof it is someone else's.
+      throw new OwnershipError(
+        `Could not check ${fileName} in ${normalized} before replacing it (${existing.code}), so it was left alone. Try again in a moment.`
+      );
+    }
+    if (existing !== undefined && !isOwnCalendar(existing)) {
       throw new OwnershipError(
         `${fileName} in ${normalized} was not written by Task Calendar Bridge, so it was left alone. Choose another publish folder, or move that file away.`
+      );
+    }
+    if (existing !== undefined && vaultName !== undefined && !isOwnCalendar(existing, vaultName)) {
+      throw new OwnershipError(
+        `${fileName} in ${normalized} is published by another vault, so it was left alone. Give this vault a different publish folder or output path.`
       );
     }
     if (!alive()) {
@@ -119,14 +136,14 @@ export async function readPublishedFile(fullPath: string): Promise<string | unde
 /** A publish refused because the target is someone else's file; its message is for a Notice. */
 class OwnershipError extends Error {}
 
-const UNREADABLE = Symbol("unreadable");
-
-/** The file's text, undefined when there is none, UNREADABLE when it exists but can't be read. */
-async function readExisting(fs: NodeFs, path: string): Promise<string | undefined | typeof UNREADABLE> {
+/** The file's text, undefined when there is none, or the error code when it exists but can't be read. */
+async function readExisting(fs: NodeFs, path: string): Promise<string | undefined | { code: string }> {
   try {
     return await fs.promises.readFile(path, "utf8");
   } catch (error) {
-    return (error as { code?: unknown }).code === "ENOENT" ? undefined : UNREADABLE;
+    const code = (error as { code?: unknown }).code;
+    if (code === "ENOENT") return undefined;
+    return { code: typeof code === "string" ? code : "unknown error" };
   }
 }
 

@@ -160,6 +160,39 @@ export interface ReportInput {
 }
 
 /** Step two: what the user is shown, and what is persisted so it survives a restart. */
+/** What an export does about the published copy, decided without touching a file. */
+export type PublishStep =
+  /** Pro lapsed with publishing on: nothing is published, and the record says so. */
+  | { kind: "inert"; error: string }
+  /** This device cannot publish: keep the last verdict a device that can publish recorded. */
+  | { kind: "carry"; error: string | undefined }
+  /** Publish (or, without the right to, do nothing; the writer checks again). */
+  | { kind: "publish" };
+
+export interface PublishInput {
+  rights: Pick<Entitlements, "publish" | "publishIsInert">;
+  /** Whether this device can write outside the vault at all. */
+  supported: boolean;
+  /** The persisted vault-calendar record, possibly written by another device. */
+  previous: LastExport | null;
+  /** The vault calendar being exported now. */
+  path: string;
+  inertMessage: string;
+}
+
+export function planPublish(input: PublishInput): PublishStep {
+  if (input.rights.publishIsInert) return { kind: "inert", error: input.inertMessage };
+  if (input.rights.publish && !input.supported) {
+    // Recording "no publish error" here would erase a failure the desktop reported, and the
+    // record syncs back, so the desktop would show a clean feed that is still stale. isSameFile,
+    // not ===: `calendar/tasks.ics` typed on the phone is the desktop's `Calendar/tasks.ics`.
+    const previous = input.previous;
+    const carried = previous && !previous.error && isSameFile(previous.path, input.path) ? previous.publishError : undefined;
+    return { kind: "carry", error: carried };
+  }
+  return { kind: "publish" };
+}
+
 export function planReport(built: BuiltCalendar, input: ReportInput): { report: ExportReport; lastExport: LastExport } {
   const report: ExportReport = {
     scope: input.scope,

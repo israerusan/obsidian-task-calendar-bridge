@@ -1263,6 +1263,16 @@ const ics = (tasks, overrides = {}) => generateIcsCalendar(tasks, { ...ICS_OPTIO
   assert.ok(!isOwnCalendar("BEGIN:VCALENDAR\r\nPRODID:-//Google Inc//Google Calendar 70.9054//EN\r\nEND:VCALENDAR\r\n"), "another app's feed");
   assert.ok(!isOwnCalendar("my notes about calendars"), "not a calendar at all");
   assert.ok(!isOwnCalendar("DESCRIPTION:PRODID:-//Task Calendar Bridge//EN\r\n"), "the PRODID must be its own line");
+
+  // Which vault: two vaults sharing a publish folder must not swap each other's feed.
+  const opts = { calendarName: "T", productId: PRODUCT_ID, defaultDurationMinutes: 30, timeMode: "floating", timeZone: "", allDayReminderTime: "" };
+  const work = generateIcsCalendar([], { ...opts, vaultName: "Work" }).ics;
+  assert.ok(work.includes("X-TASK-CALENDAR-BRIDGE-VAULT:Work"), "the vault is named in the file");
+  assert.ok(isOwnCalendar(work, "Work"), "this vault's feed");
+  assert.ok(!isOwnCalendar(work, "Personal"), "another vault's feed");
+  assert.ok(isOwnCalendar(work), "still ours when the vault does not matter (the in-vault file)");
+  assert.ok(isOwnCalendar(ours, "Personal"), "a file from before the marker counts as this vault's");
+  assert.ok(isOwnCalendar(generateIcsCalendar([], { ...opts, vaultName: "My, vault; x" }).ics, "My, vault; x"), "a name with ICS specials round-trips");
 }
 
 fs.unlinkSync(outfile);
