@@ -223,6 +223,11 @@ const ics = (tasks, overrides = {}) => generateIcsCalendar(tasks, { ...ICS_OPTIO
   const bareRepeat = parse("- [ ] Ship it 📅 2026-07-02 🔁 every week 🎉", "r.md", PRO).tasks[0];
   assert.equal(bareRepeat.recurrence.rrule, "FREQ=WEEKLY", "a decorative emoji must not swallow the repeat rule");
   assert.equal(bareRepeat.recurrence.source, "every week", "nor end up quoted back at the user as part of it");
+  // The title is cleaned to the same boundary the rule is read to: the text after a decorative
+  // emoji stays in the title.
+  const party = parse("- [ ] Celebrate 🔁 every week 🎉 with family 📅 2027-01-04", "r.md", PRO).tasks[0];
+  assert.equal(party.recurrence.rrule, "FREQ=WEEKLY");
+  assert.ok(/with family/.test(party.title), `title keeps the text after the decorative emoji: ${party.title}`);
 
   // Dataview date links.
   assert.equal(parse("- [ ] Linked [due:: [[2026-07-02]]]").tasks[0].date, "2026-07-02");

@@ -711,7 +711,9 @@ function cleanTitle(body: string): string {
     .replace(new RegExp(`[${DATE_EMOJI}]\\uFE0F?\\s*\\d{4}-\\d{2}-\\d{2}`, "gu"), " ")
     // Id and depends-on take one token; a repeat rule runs to the next field.
     .replace(new RegExp(`[${EMOJI.id}${EMOJI.dependsOn}]\\uFE0F?\\s*\\S+`, "gu"), " ")
-    .replace(new RegExp(`[${EMOJI.recurrence}]\\uFE0F?[^${ALL_EMOJI}\\[]*`, "gu"), " ")
+    // The same boundary findEmojiValue reads the rule to (a bracket or ANY emoji): stopping only
+    // at the Tasks emoji removed the title after a decorative one ("🔁 every week 🎉 with family").
+    .replace(new RegExp(`[${EMOJI.recurrence}]\\uFE0F?[^\\[\\p{Extended_Pictographic}${ALL_EMOJI}]*`, "gu"), " ")
     .replace(new RegExp(`[${ALL_EMOJI}]\\uFE0F?`, "gu"), " ")
     .replace(/(?:^|\s)@\d{4}-\d{2}-\d{2}(?=\s|$)/g, " ")
     // The same tag shape readTags uses, so a tag is never half-removed: the
