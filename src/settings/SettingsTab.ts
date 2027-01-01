@@ -83,7 +83,7 @@ function findControl(root: HTMLElement, place: { name: string; index: number }):
 export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
   plugin: PluginHost;
   private licenseDraft = "";
-  /** A key rejected as the tab closed, put back in the field on the next visit; see hide(). */
+  /** A key rejected as the tab closed, put back in the field on the next visit; see display. */
   private closedDraft = "";
   /** The key the licence field was drawn with; an untouched field never re-activates. */
   private licenseDrawn = "";
@@ -113,7 +113,18 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     this.openedAt ??= this.plugin.settingsEditCount();
     // A draw, not a visit: Obsidian may draw the tab more than once as it opens, so the key
     // rejected on close stays until the field is edited or a key is activated.
-    this.licenseDrawn = this.licenseRejected || this.closedDraft || this.plugin.settings.licenseKey;
+    // A key rejected as the tab closed comes back as a rejection, with its message, on every
+    // draw until the field is edited or a key is activated: always marked, never silently over
+    // the real key. Not "one visit": Obsidian calls hide() straight after the first draw when
+    // settings open on another tab first, which cleared it before anyone saw it. Dropped once
+    // the stored licence has changed since (adopted from another device, say).
+    if (this.closedDraft && this.plugin.settings.licenseKey !== this.closedOver) this.closedDraft = "";
+    if (this.closedDraft) {
+      this.licenseRejected = this.closedDraft;
+      this.licenseMessage = this.closedMessage;
+      this.rejectionTold = true;
+    }
+    this.licenseDrawn = this.licenseRejected || this.plugin.settings.licenseKey;
     // A key being pasted when the tab redrew (an adoption): still in the field, still unverified.
     this.licenseDraft = this.carriedDraft || this.licenseDrawn;
     this.carriedDraft = "";
@@ -195,7 +206,12 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     // A key rejected as the user left (the blur before a click on another tab or the close
     // button): the error was on screen for a moment only. Told in a notice, and put back in the
     // field on the next visit.
-    if (this.licenseRejected) this.rejectedOnClose(this.licenseRejected);
+    // Only if that rejected key is still what the field holds: one fixed (or cleared) since is
+    // the draft's business below, and announcing both told a buyer "could not be verified" and
+    // "Pro is active" at once.
+    if (this.licenseRejected && !this.rejectionTold && this.licenseDraft.trim() === this.licenseRejected.trim()) {
+      this.rejectedOnClose(this.licenseRejected);
+    }
     // A stale "that key could not be verified" reappearing days later, on a tab
     // the user opened for something else, reads like a fresh failure.
     this.licenseMessage = "";
@@ -297,17 +313,27 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
 
   /**
    * A key rejected with the tab closed or closing: told in a notice that says where the key is
-   * (the settings are gone, so not "the field above"). The key is put back in the field on the
-   * next visit, to be repaired rather than pasted again: kept apart from licenseRejected, which
-   * the next hide() clears, and Obsidian calls hide() on the last tab shown as settings reopen.
+   * (the settings are gone, so not "the field above"), and put back in the field, with its
+   * error, on the next visit, to be repaired rather than pasted again. It is kept apart from
+   * licenseRejected because hide() clears that. In memory only, so the notice says so.
    */
   private rejectedOnClose(key: string): void {
+    const error = this.licenseError || "That key could not be verified.";
     this.closedDraft = key;
+    this.closedOver = this.plugin.settings.licenseKey;
+    this.closedMessage = `${error} Your existing license is unchanged — the key you pasted is still in the field above, so you can check it for a missing character or a line break.`;
     new Notice(
-      `${this.licenseError || "That key could not be verified."} Your existing license is unchanged. The key you pasted will be in the license field the next time you open these settings, so you can check it for a missing character or a line break.`,
+      `${error} Your existing license is unchanged. Until Obsidian restarts, the key you pasted will be back in the license field when you next open these settings, so you can check it for a missing character or a line break.`,
       15000
     );
   }
+
+  /** The inline message for closedDraft on its one visit; see display. */
+  private closedMessage = "";
+  /** licenseRejected is a closedDraft already announced: closing again does not announce it again. */
+  private rejectionTold = false;
+  /** The stored key when closedDraft was rejected; see display. */
+  private closedOver = "";
 
   /** Why the last key was rejected, without the "field above" advice; see rejectedOnClose. */
   private licenseError = "";
@@ -341,6 +367,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     if (!result.valid) {
       this.licenseRejected = this.licenseDraft;
       this.licenseError = result.error ?? "";
+      this.rejectionTold = false;
       this.licenseMessage = `${result.error ?? "That key could not be verified."} Your existing license is unchanged — the key you pasted is still in the field above, so you can check it for a missing character or a line break.`;
       this.redrawIfShown();
       return;
