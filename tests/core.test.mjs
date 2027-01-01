@@ -157,6 +157,10 @@ const ics = (tasks, overrides = {}) => generateIcsCalendar(tasks, { ...ICS_OPTIO
     ["- [ ] Fix #123 in [[Design#Colours]] [due:: 2026-07-02] #work", "Projects/Alpha.md", "tcb-9eb25647f9fd855b@task-calendar-bridge"],
     ["- [ ] Standup [due:: 2026-07-02] ^block-1", "Daily/2026-07-02.md", "tcb-0eb748c72c99362d@task-calendar-bridge"],
     ["- [ ] Rent [due:: 2026-07-02] [id:: rent-2026-07]", "Home.md", "tcb-836a3ccb559f8ea3@task-calendar-bridge"],
+    // A repeat rule before a decorative emoji: the title cleanup (and so the UID) runs to the
+    // next Tasks emoji, as 1.3.0 shipped; "fixing" it re-identified these series.
+    ["- [ ] Gym 🔁 every week 💪 📅 2027-01-04", "r.md", "tcb-f0696bd9bd0ae2c3@task-calendar-bridge"],
+    ["- [ ] Celebrate 🔁 every week 🎉 with family 📅 2027-01-04", "r.md", "tcb-d1b7144689842c78@task-calendar-bridge"],
   ];
 
   const actual = corpus.map(([markdown, file]) => createUid(parse(markdown, file, PRO).tasks[0]));
@@ -223,11 +227,6 @@ const ics = (tasks, overrides = {}) => generateIcsCalendar(tasks, { ...ICS_OPTIO
   const bareRepeat = parse("- [ ] Ship it 📅 2026-07-02 🔁 every week 🎉", "r.md", PRO).tasks[0];
   assert.equal(bareRepeat.recurrence.rrule, "FREQ=WEEKLY", "a decorative emoji must not swallow the repeat rule");
   assert.equal(bareRepeat.recurrence.source, "every week", "nor end up quoted back at the user as part of it");
-  // The title is cleaned to the same boundary the rule is read to: the text after a decorative
-  // emoji stays in the title.
-  const party = parse("- [ ] Celebrate 🔁 every week 🎉 with family 📅 2027-01-04", "r.md", PRO).tasks[0];
-  assert.equal(party.recurrence.rrule, "FREQ=WEEKLY");
-  assert.ok(/with family/.test(party.title), `title keeps the text after the decorative emoji: ${party.title}`);
 
   // Dataview date links.
   assert.equal(parse("- [ ] Linked [due:: [[2026-07-02]]]").tasks[0].date, "2026-07-02");

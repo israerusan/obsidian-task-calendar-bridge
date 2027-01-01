@@ -1256,6 +1256,9 @@ const settings = (over = {}) => ({
     assert.ok(same(base, { ...base, [key]: value }, "current note"), `${key} does not shape a one-note export`);
   }
   assert.ok(!same(base, { ...base, calendarName: "Work" }, "current note"), "calendar options shape a one-note export too");
+  const auto = { ...base, autoExport: true };
+  assert.ok(same(base, auto, "whole vault"), "auto-export only starts exports: turning it on mid-export is no staleness");
+  assert.notEqual(exportInputsOf(base, "whole vault", true), exportInputsOf(auto, "whole vault", true), "but a synced change to it exports");
 }
 
 fs.unlinkSync(outfile);

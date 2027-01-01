@@ -461,8 +461,9 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     });
   }
 
-  async exportVaultTasks(showNotice: boolean): Promise<void> {
-    await this.exportLane.enqueue(() => this.vaultExport(showNotice));
+  /** `earlierWritten`: a re-run of a stale export that had written the calendar; see followUp. */
+  async exportVaultTasks(showNotice: boolean, earlierWritten = false): Promise<void> {
+    await this.exportLane.enqueue(() => this.vaultExport(showNotice, earlierWritten));
   }
 
   /**
@@ -471,8 +472,8 @@ export default class TaskCalendarBridgePlugin extends Plugin {
    * The lane calls this directly. Going back through `enqueue` from inside a lane task would
    * make that task wait on the chain it is already the head of — a deadlock, and a silent one.
    */
-  private vaultExport(showNotice: boolean): Promise<void> {
-    return this.runExportNow("whole vault", () => this.settings.vaultOutputPath, showNotice, async () => {
+  private vaultExport(showNotice: boolean, earlierWritten = false): Promise<void> {
+    return this.runExportNow("whole vault", () => this.settings.vaultOutputPath, showNotice, earlierWritten, async () => {
       // Every setting the walk reads, taken before it (it can take a while on a large vault): one
       // changed meanwhile otherwise mixed in, such as repeating tasks turned on after the notes
       // were read without their rules. A change during the walk makes runExportSteps collect again.
@@ -523,20 +524,21 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     showNotice: boolean,
     collect: () => Promise<{ tasks: CalendarTask[]; skipped: SkippedTask[]; totalFound: number; capped: number }>
   ): Promise<void> {
-    await this.exportLane.enqueue(() => this.runExportNow(scope, pathOf, showNotice, collect));
+    await this.exportLane.enqueue(() => this.runExportNow(scope, pathOf, showNotice, false, collect));
   }
 
   private async runExportNow(
     scope: string,
     pathOf: () => string,
     showNotice: boolean,
+    earlierWritten: boolean,
     collect: () => Promise<{ tasks: CalendarTask[]; skipped: SkippedTask[]; totalFound: number; capped: number }>
   ): Promise<void> {
     if (this.unloaded) return;
     this.exportsRunning++;
     this.refreshCalendarViews();
     try {
-      await this.runExportSteps(scope, pathOf, showNotice, collect);
+      await this.runExportSteps(scope, pathOf, showNotice, earlierWritten, collect);
     } finally {
       this.exportsRunning--;
       this.refreshCalendarViews();
@@ -547,13 +549,11 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     scope: string,
     pathOf: () => string,
     showNotice: boolean,
+    earlierWritten: boolean,
     collect: () => Promise<{ tasks: CalendarTask[]; skipped: SkippedTask[]; totalFound: number; capped: number }>
   ): Promise<void> {
     let stale = false;
     let generation = "";
-    // A re-run of a stale export that had written the calendar (see followUp), consumed here.
-    const earlierWritten = scope !== "current note" && this.rerunOfWritten;
-    if (scope !== "current note") this.rerunOfWritten = false;
     // Read when the export runs, not when it was queued: a queued one-note export kept a path
     // the vault calendar had since moved to, and the check below compared only the new paths.
     let rawPath = pathOf();
@@ -837,8 +837,8 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   private settingsEdits = 0;
 
   /** Every setting the calendar file is built, written or published from; see SETTING_ROLES. */
-  private exportInputs(scope = "whole vault"): string {
-    return exportInputsOf(this.settings, scope);
+  private exportInputs(scope = "whole vault", withTriggers = false): string {
+    return exportInputsOf(this.settings, scope, withTriggers);
   }
 
   /** The settings generation a publish in progress was built from; see publishStillCurrent. */
@@ -857,8 +857,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   private followUp(scope: string, showNotice: boolean, stale: boolean, wrote: boolean): void {
     const next = planFollowUp({ stale, scope, showNotice });
     if (next === "enqueue") {
-      this.rerunOfWritten = wrote;
-      void this.exportVaultTasks(true);
+      void this.exportVaultTasks(true, wrote);
     }
     else if (next === "schedule") this.exportLane.schedule();
     else if (next === "notice") new Notice("Settings changed while exporting this note. Run the export again for the new settings.", 8000);
@@ -878,8 +877,6 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     new Notice(`${what} ${again ? "Auto-export tries again once they settle." : "Run the export again once they settle."}`, 8000);
   }
 
-  /** See runExportSteps' earlierWritten. */
-  private rerunOfWritten = false;
 
   /**
    * What an export's settings were, to tell whether they changed under it: the export inputs
@@ -1153,7 +1150,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     }
     if (this.unloaded || seq < this.externalApplied) return;
     const wasUnreadable = this.store.unreadable;
-    const exportedFrom = this.exportInputs();
+    const exportedFrom = this.exportInputs("whole vault", true);
     const outcome = this.store.adoptExternal(raw, generation);
     if (outcome === "invalid") {
       // Half-written: not a result, so it supersedes nothing (an older good read still counts).
@@ -1175,7 +1172,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     // exports it, as a change made here does: the calendar file itself may not sync, and without
     // a note edit it stayed as the old settings left it. Not for the export record or view
     // toggles, or every device's export would make every other device export again.
-    if (this.exportInputs() !== exportedFrom && this.entitlements().autoExport) this.exportLane.schedule();
+    if (this.exportInputs("whole vault", true) !== exportedFrom && this.entitlements().autoExport) this.exportLane.schedule();
     this.invalidatePreview();
     this.renderStatusBar();
     // Keeps a field being typed in, its error, the licence draft and focus; see there.

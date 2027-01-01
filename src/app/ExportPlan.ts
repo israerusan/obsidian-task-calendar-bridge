@@ -214,19 +214,13 @@ export function carriedPublishError(previous: LastExport | null, path: string): 
 }
 
 /**
- * What follows an export whose settings changed after it was built (`stale`; it may also have
- * failed): none when they did not; a whole-vault export asked for by the user runs again with
- * its notice ("enqueue"); an unattended one goes back through the auto-export lane ("schedule"),
- * which checks the licence and the auto-export setting when it runs, so a lapsed licence or
- * auto-export just turned off never exports on its own (and repeats coalesce); a one-note
- * export asked for says so ("notice").
- */
-/**
  * What each setting is to an export. "input": the calendar file is built, written or published
- * from it. "vault": only the whole-vault export reads it (the folder filters; auto-export only
- * starts one). "other": the export record, view toggles, onboarding and licence display: no
- * input. An export whose inputs change under it runs again, and a synced change to them exports
- * (see exportInputsOf), so a new setting must be classified here: the compiler asks for every key.
+ * from it. "vault": only the whole-vault export reads it (the folder filters). "trigger": it
+ * only starts exports (auto-export), so turning it on mid-export does not make that export
+ * stale, but a synced change to it exports. "other": the export record, view toggles,
+ * onboarding and licence display. An export whose inputs change under it runs again, and a
+ * synced change to inputs or triggers exports (see exportInputsOf), so a new setting must be
+ * classified here: the compiler asks for every key.
  */
 export const SETTING_ROLES = {
   licenseKey: "input",
@@ -241,7 +235,7 @@ export const SETTING_ROLES = {
   allDayReminderTime: "input",
   exportTags: "input",
   linkToSource: "input",
-  autoExport: "vault",
+  autoExport: "trigger",
   includeCompleted: "input",
   includeReminders: "input",
   includeRecurrence: "input",
@@ -257,21 +251,32 @@ export const SETTING_ROLES = {
   previewShowCapped: "other",
   showReleaseNotes: "other",
   lastSeenVersion: "other",
-} as const satisfies Record<keyof TaskCalendarBridgeSettings, "input" | "vault" | "other">;
+} as const satisfies Record<keyof TaskCalendarBridgeSettings, "input" | "vault" | "trigger" | "other">;
 
-/** The settings an export of `scope` is built from, as one comparable key; see SETTING_ROLES. */
-export function exportInputsOf(settings: TaskCalendarBridgeSettings, scope: string): string {
+/**
+ * The settings an export of `scope` is built from, as one comparable key; see SETTING_ROLES.
+ * `withTriggers`: also those that only start exports, for "should a synced change export?".
+ */
+export function exportInputsOf(settings: TaskCalendarBridgeSettings, scope: string, withTriggers = false): string {
   const vault = scope !== "current note";
   const inputs: Record<string, unknown> = {};
   for (const key of Object.keys(SETTING_ROLES) as (keyof TaskCalendarBridgeSettings)[]) {
-    const role = SETTING_ROLES[key];
-    if (role === "input" || (role === "vault" && vault)) inputs[key] = settings[key];
+    const role: string = SETTING_ROLES[key];
+    if (role === "input" || (role === "vault" && vault) || (role === "trigger" && withTriggers)) inputs[key] = settings[key];
   }
   return JSON.stringify(inputs);
 }
 
 export type FollowUp = "none" | "enqueue" | "schedule" | "notice";
 
+/**
+ * What follows an export whose settings changed after it was built (`stale`; it may also have
+ * failed): none when they did not; a whole-vault export asked for by the user runs again with
+ * its notice ("enqueue"); an unattended one goes back through the auto-export lane ("schedule"),
+ * which checks the licence and the auto-export setting when it runs, so a lapsed licence or
+ * auto-export just turned off never exports on its own (and repeats coalesce); a one-note
+ * export asked for says so ("notice").
+ */
 export function planFollowUp(input: { stale: boolean; scope: string; showNotice: boolean }): FollowUp {
   if (!input.stale) return "none";
   if (input.scope === "current note") return input.showNotice ? "notice" : "none";
