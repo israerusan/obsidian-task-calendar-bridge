@@ -30,6 +30,7 @@ import {
   CalendarWriter,
   entitlements,
   carriedPublishError,
+  exportInputsOf,
   planFollowUp,
   planPublish,
   planReport,
@@ -550,6 +551,9 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   ): Promise<void> {
     let stale = false;
     let generation = "";
+    // A re-run of a stale export that had written the calendar (see followUp), consumed here.
+    const earlierWritten = scope !== "current note" && this.rerunOfWritten;
+    if (scope !== "current note") this.rerunOfWritten = false;
     // Read when the export runs, not when it was queued: a queued one-note export kept a path
     // the vault calendar had since moved to, and the check below compared only the new paths.
     let rawPath = pathOf();
@@ -563,7 +567,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       let built: ReturnType<typeof buildCalendar> | undefined;
       let check: Extract<ReturnType<typeof precheckExport>, { ok: true }> | undefined;
       for (let attempt = 1; attempt <= 3 && !this.unloaded; attempt++) {
-        generation = this.settingsGeneration();
+        generation = this.settingsGeneration(scope);
         rawPath = pathOf();
         const checked = precheckExport({
           settingsUnreadable: this.settingsUnreadable,
@@ -581,7 +585,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
         }
         const options = this.calendarOptions();
         const gathered = await collect();
-        if (generation !== this.settingsGeneration()) continue;
+        if (generation !== this.settingsGeneration(scope)) continue;
         collected = gathered;
         check = checked;
         built = buildCalendar({
@@ -596,7 +600,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       }
       if (this.unloaded) return;
       if (!built || !collected || !check) {
-        this.settingsKeptChanging(scope, showNotice);
+        this.settingsKeptChanging(scope, showNotice, earlierWritten);
         return;
       }
       // What publishing may do, as of the settings the calendar was built from.
@@ -625,7 +629,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       } else if (step.kind === "carry") {
         publishError = step.error;
         carried = publishError !== undefined;
-      } else if (generation !== this.settingsGeneration()) {
+      } else if (generation !== this.settingsGeneration(scope)) {
         // The settings changed while the file was written (publishing turned on, a folder
         // excluded): this calendar is not published under them; the export runs again below.
         // The recorded publish state is kept meanwhile: cleared, a failure read as published.
@@ -636,7 +640,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
         // copy need updating?" from "did the vault file change?" would skip the
         // very first publish after someone turns publishing on, since the tasks
         // have not changed since the previous export.
-        this.publishingFor = generation;
+        this.publishingFor = { generation, scope };
         try {
           publishedTo = await this.publishCalendarCopy(check.path, built.ics, built.signature, rights, this.settings.publishPath);
         } catch (error) {
@@ -646,7 +650,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
         }
         // Stopped halfway because the settings changed (publishStillCurrent): not published, and
         // not "no error" either.
-        if (publishedTo === undefined && publishError === undefined && generation !== this.settingsGeneration()) {
+        if (publishedTo === undefined && publishError === undefined && generation !== this.settingsGeneration(scope)) {
           publishError = carriedPublishError(this.settings.lastExport, check.path);
           carried = publishError !== undefined;
         }
@@ -656,7 +660,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       // Settings changed after the calendar was built, while it was written or published: what
       // is on disk is consistent, but no longer current. Exported again, whatever the trigger
       // was (a synced change on a phone, an exclusion added during a manual export).
-      stale = generation !== this.settingsGeneration();
+      stale = generation !== this.settingsGeneration(scope);
 
       const { report, lastExport } = planReport(built, {
         scope,
@@ -679,7 +683,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
 
       // A stale export asked for by the user runs again with its own notice: reporting this one
       // too said "Exported" twice, the first for a calendar already out of date.
-      if (showNotice && !(stale && planFollowUp({ stale, scope, showNotice }) === "enqueue")) {
+      if (showNotice && planFollowUp({ stale, scope, showNotice }) !== "enqueue") {
         // The formatter reports whether it spent the once-per-session upsell,
         // rather than reaching back into the plugin to set a flag.
         const summary = summariseExport(carried ? { ...report, publishError: undefined } : report, this.capNoticeShown, this.settings.isPro);
@@ -690,10 +694,10 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       await this.fail(scope, rawPath, describeError(error));
       // Failed under settings that have since changed (a path fixed while the write to the old
       // one failed): the new settings get their own export.
-      this.followUp(scope, showNotice, generation !== "" && generation !== this.settingsGeneration());
+      this.followUp(scope, showNotice, generation !== "" && generation !== this.settingsGeneration(scope), false);
       return;
     }
-    this.followUp(scope, showNotice, stale);
+    this.followUp(scope, showNotice, stale, true);
     if (scope === "current note") return; // nothing persisted to save
 
     // Outside the try on purpose: the calendar is already written, so a data.json failure must
@@ -832,35 +836,30 @@ export default class TaskCalendarBridgePlugin extends Plugin {
 
   private settingsEdits = 0;
 
-  /** Every setting the calendar file is built, written or published from, as one key. */
-  private exportInputs(): string {
-    const {
-      lastExport: _lastExport,
-      ownedPaths: _ownedPaths,
-      hasOnboarded: _hasOnboarded,
-      weekStart: _weekStart,
-      showWeekNumbers: _showWeekNumbers,
-      previewShowCapped: _previewShowCapped,
-      showReleaseNotes: _showReleaseNotes,
-      lastSeenVersion: _lastSeenVersion,
-      licenseEmail: _licenseEmail,
-      ...inputs
-    } = this.settings;
-    return JSON.stringify(inputs);
+  /** Every setting the calendar file is built, written or published from; see SETTING_ROLES. */
+  private exportInputs(scope = "whole vault"): string {
+    return exportInputsOf(this.settings, scope);
   }
 
   /** The settings generation a publish in progress was built from; see publishStillCurrent. */
-  private publishingFor: string | null = null;
+  private publishingFor: { generation: string; scope: string } | null = null;
 
   /** False once the settings have changed under a publish in progress. */
   private publishStillCurrent(): boolean {
-    return this.publishingFor === null || this.publishingFor === this.settingsGeneration();
+    return this.publishingFor === null || this.publishingFor.generation === this.settingsGeneration(this.publishingFor.scope);
   }
 
-  /** See planFollowUp. An enqueued export runs after this one (not awaited: this runs inside the lane). */
-  private followUp(scope: string, showNotice: boolean, stale: boolean): void {
+  /**
+   * See planFollowUp. An enqueued export runs after this one (not awaited: this runs inside the
+   * lane). `wrote`: this run wrote the calendar (its notice held), so a re-run that gives up says
+   * the file is from the earlier settings, not that nothing was written.
+   */
+  private followUp(scope: string, showNotice: boolean, stale: boolean, wrote: boolean): void {
     const next = planFollowUp({ stale, scope, showNotice });
-    if (next === "enqueue") void this.exportVaultTasks(true);
+    if (next === "enqueue") {
+      this.rerunOfWritten = wrote;
+      void this.exportVaultTasks(true);
+    }
     else if (next === "schedule") this.exportLane.schedule();
     else if (next === "notice") new Notice("Settings changed while exporting this note. Run the export again for the new settings.", 8000);
   }
@@ -869,17 +868,18 @@ export default class TaskCalendarBridgePlugin extends Plugin {
    * An export gave up on settings that changed under it: run it again once they settle, if
    * exports run on their own; otherwise say so (when the export was asked for).
    */
-  private settingsKeptChanging(scope: string, showNotice: boolean): void {
+  private settingsKeptChanging(scope: string, showNotice: boolean, earlierWritten = false): void {
     const again = scope !== "current note" && this.entitlements().autoExport;
     if (again) this.exportLane.schedule();
     if (!showNotice) return;
-    new Notice(
-      again
-        ? "Settings changed while exporting, so nothing was written. Auto-export tries again once they settle."
-        : "Settings changed while exporting, so nothing was written. Run the export again once they settle.",
-      8000
-    );
+    const what = earlierWritten
+      ? "Settings kept changing while exporting, so the calendar is from the earlier settings."
+      : "Settings changed while exporting, so nothing was written.";
+    new Notice(`${what} ${again ? "Auto-export tries again once they settle." : "Run the export again once they settle."}`, 8000);
   }
+
+  /** See runExportSteps' earlierWritten. */
+  private rerunOfWritten = false;
 
   /**
    * What an export's settings were, to tell whether they changed under it: the export inputs
@@ -887,8 +887,8 @@ export default class TaskCalendarBridgePlugin extends Plugin {
    * input: counted, another device's record arriving mid-export made this one start over, and
    * its own record then did the same to that device.
    */
-  private settingsGeneration(): string {
-    return this.exportInputs();
+  private settingsGeneration(scope: string): string {
+    return this.exportInputs(scope);
   }
 
   /** What this licence allows, derived in one place rather than at 22 call sites. */
@@ -944,12 +944,10 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   }
 
   /**
-   * Whether the published copy should be written at all, and under what name.
+   * Whether the published copy should be written at all, and under what name. Flattened from
+   * the whole vault path, not just the basename: two scopes ending in the same file name would
+   * otherwise publish over each other.
    *
-   * Flattened from the whole vault path, not just the basename: two scopes ending in the same
-   * file name would otherwise publish over each other.
-   */
-  /**
    * `rights` and `folder` as of the settings the calendar was built from (runExportSteps takes
    * them with the build), never re-read here: a calendar built under one set of settings and
    * published under another put excluded tasks in the feed.

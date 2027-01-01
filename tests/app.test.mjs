@@ -1233,6 +1233,31 @@ const settings = (over = {}) => ({
   assert.equal(planFollowUp({ stale: true, scope: "current note", showNotice: false }), "none");
 }
 
+// --- exportInputsOf: which settings an export is built from ------------------------------------
+{
+  const { exportInputsOf, SETTING_ROLES } = app;
+  const base = {
+    licenseKey: "", isPro: false, licenseEmail: "", calendarName: "Tasks", vaultOutputPath: "Calendar/tasks.ics",
+    currentNoteOutputPath: "Calendar/note.ics", defaultDurationMinutes: 30, timeMode: "floating", timeZone: "",
+    allDayReminderTime: "", exportTags: true, linkToSource: true, autoExport: false, includeCompleted: false,
+    includeReminders: false, includeRecurrence: false, includeFolders: [], excludeFolders: [], publishEnabled: false,
+    publishPath: "", lastExport: null, ownedPaths: [], hasOnboarded: true, weekStart: 1, showWeekNumbers: false,
+    previewShowCapped: false, showReleaseNotes: true, lastSeenVersion: "1.3.0",
+  };
+  assert.deepEqual(Object.keys(SETTING_ROLES).sort(), Object.keys(base).sort(), "the fixture covers every classified key");
+  const same = (a, b, scope) => exportInputsOf(a, scope) === exportInputsOf(b, scope);
+  for (const [key, value] of [["lastExport", { at: "x", path: "p", eventCount: 1 }], ["ownedPaths", ["a.ics"]], ["weekStart", 0], ["showWeekNumbers", true], ["previewShowCapped", true], ["showReleaseNotes", false], ["lastSeenVersion", "1.3.1"], ["hasOnboarded", false], ["licenseEmail", "x"]]) {
+    assert.ok(same(base, { ...base, [key]: value }, "whole vault"), `${key} is no export input`);
+  }
+  for (const [key, value] of [["calendarName", "Work"], ["excludeFolders", ["Archive"]], ["publishEnabled", true], ["vaultOutputPath", "x.ics"], ["licenseKey", "k"]]) {
+    assert.ok(!same(base, { ...base, [key]: value }, "whole vault"), `${key} is a vault export input`);
+  }
+  for (const [key, value] of [["excludeFolders", ["Archive"]], ["includeFolders", ["Work"]], ["autoExport", true]]) {
+    assert.ok(same(base, { ...base, [key]: value }, "current note"), `${key} does not shape a one-note export`);
+  }
+  assert.ok(!same(base, { ...base, calendarName: "Work" }, "current note"), "calendar options shape a one-note export too");
+}
+
 fs.unlinkSync(outfile);
 fs.unlinkSync(coreOut);
 console.log("app tests passed");

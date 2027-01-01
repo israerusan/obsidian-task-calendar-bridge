@@ -14,7 +14,7 @@ import {
   type SkippedTask,
   type TimeMode,
 } from "../core";
-import type { LastExport } from "../settings/schema";
+import type { LastExport, TaskCalendarBridgeSettings } from "../settings/schema";
 import type { Entitlements } from "./Entitlements";
 
 /**
@@ -221,6 +221,55 @@ export function carriedPublishError(previous: LastExport | null, path: string): 
  * auto-export just turned off never exports on its own (and repeats coalesce); a one-note
  * export asked for says so ("notice").
  */
+/**
+ * What each setting is to an export. "input": the calendar file is built, written or published
+ * from it. "vault": only the whole-vault export reads it (the folder filters; auto-export only
+ * starts one). "other": the export record, view toggles, onboarding and licence display: no
+ * input. An export whose inputs change under it runs again, and a synced change to them exports
+ * (see exportInputsOf), so a new setting must be classified here: the compiler asks for every key.
+ */
+export const SETTING_ROLES = {
+  licenseKey: "input",
+  isPro: "input",
+  licenseEmail: "other",
+  calendarName: "input",
+  vaultOutputPath: "input",
+  currentNoteOutputPath: "input",
+  defaultDurationMinutes: "input",
+  timeMode: "input",
+  timeZone: "input",
+  allDayReminderTime: "input",
+  exportTags: "input",
+  linkToSource: "input",
+  autoExport: "vault",
+  includeCompleted: "input",
+  includeReminders: "input",
+  includeRecurrence: "input",
+  includeFolders: "vault",
+  excludeFolders: "vault",
+  publishEnabled: "input",
+  publishPath: "input",
+  lastExport: "other",
+  ownedPaths: "other",
+  hasOnboarded: "other",
+  weekStart: "other",
+  showWeekNumbers: "other",
+  previewShowCapped: "other",
+  showReleaseNotes: "other",
+  lastSeenVersion: "other",
+} as const satisfies Record<keyof TaskCalendarBridgeSettings, "input" | "vault" | "other">;
+
+/** The settings an export of `scope` is built from, as one comparable key; see SETTING_ROLES. */
+export function exportInputsOf(settings: TaskCalendarBridgeSettings, scope: string): string {
+  const vault = scope !== "current note";
+  const inputs: Record<string, unknown> = {};
+  for (const key of Object.keys(SETTING_ROLES) as (keyof TaskCalendarBridgeSettings)[]) {
+    const role = SETTING_ROLES[key];
+    if (role === "input" || (role === "vault" && vault)) inputs[key] = settings[key];
+  }
+  return JSON.stringify(inputs);
+}
+
 export type FollowUp = "none" | "enqueue" | "schedule" | "notice";
 
 export function planFollowUp(input: { stale: boolean; scope: string; showNotice: boolean }): FollowUp {
@@ -266,13 +315,6 @@ export function planReport(built: BuiltCalendar, input: ReportInput): { report: 
 }
 
 /**
- * Two sentences: what happened, and the single most important thing to know about it.
- *
- * Returns whether the free-tier upsell was used rather than setting a flag on the plugin, which
- * is what made this formatter impure. The caller owns the flag; it is session-scoped on purpose,
- * so the nudge appears once per session and not once per install.
- */
-/**
  * The line for a recorded publish failure, the same on every surface (notice, report, settings).
  * A lapsed Pro is not a failure but a stopped feed (the view's pill: "Publishing stopped"); on a
  * phone a real failure is the desktop's, carried over, and the phone must not claim it.
@@ -282,6 +324,13 @@ export function publishStatusText(error: string, isPro: boolean, publishesHere: 
   return publishesHere ? `Publishing outside the vault failed: ${error}` : `Your desktop reported that publishing failed: ${error}`;
 }
 
+/**
+ * Two sentences: what happened, and the single most important thing to know about it.
+ *
+ * Returns whether the free-tier upsell was used rather than setting a flag on the plugin, which
+ * is what made this formatter impure. The caller owns the flag; it is session-scoped on purpose,
+ * so the nudge appears once per session and not once per install.
+ */
 export function summariseExport(report: ExportReport, capNoticeAlreadyShown: boolean, isPro = true): { message: string; capNoticeShown: boolean } {
   const headline = `Exported ${report.eventCount} event${report.eventCount === 1 ? "" : "s"} to ${report.path}.`;
   const keep = (message: string): { message: string; capNoticeShown: boolean } => ({ message, capNoticeShown: capNoticeAlreadyShown });
