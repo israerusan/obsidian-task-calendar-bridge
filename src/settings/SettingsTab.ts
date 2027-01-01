@@ -41,6 +41,12 @@ function showFieldError(host: HTMLElement, message: string): HTMLElement {
 }
 
 
+/** Marks a text field as holding a value the user typed and has not committed; see refreshAfterAdoption. */
+function markUncommitted(input: HTMLInputElement, uncommitted: boolean): void {
+  if (uncommitted) input.dataset.tcbUncommitted = "";
+  else delete input.dataset.tcbUncommitted;
+}
+
 /** What can hold focus in the tab; see refreshAfterAdoption. */
 const FOCUSABLE = "input, textarea, select, button, a[href], [tabindex]:not([tabindex='-1'])";
 
@@ -55,6 +61,8 @@ function controlPlace(root: HTMLElement, active: Element | null): { name: string
   const item = active.closest(".setting-item");
   const name = item?.querySelector(".setting-item-name")?.textContent ?? "";
   if (!item || !name) return null;
+  // -1: the row itself, which Obsidian's arrow-key navigation focuses.
+  if (active === item) return { name, index: -1 };
   const index = Array.from(item.querySelectorAll(FOCUSABLE)).indexOf(active);
   return index === -1 ? null : { name, index };
 }
@@ -63,7 +71,7 @@ function controlPlace(root: HTMLElement, active: Element | null): { name: string
 function findControl(root: HTMLElement, place: { name: string; index: number }): HTMLElement | null {
   for (const item of Array.from(root.querySelectorAll(".setting-item"))) {
     if (item.querySelector(".setting-item-name")?.textContent !== place.name) continue;
-    const control = item.querySelectorAll(FOCUSABLE)[place.index];
+    const control = place.index === -1 ? item : item.querySelectorAll(FOCUSABLE)[place.index];
     return control?.instanceOf(HTMLElement) ? control : null;
   }
   return null;
@@ -72,6 +80,8 @@ function findControl(root: HTMLElement, place: { name: string; index: number }):
 export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
   plugin: PluginHost;
   private licenseDraft = "";
+  /** A key rejected as the tab closed, put back in the field on the next visit; see hide(). */
+  private closedDraft = "";
   /** The key the licence field was drawn with; an untouched field never re-activates. */
   private licenseDrawn = "";
   private licenseMessage = "";
@@ -98,8 +108,12 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     this.pendingCommits = [];
     // The first draw since the tab opened (redraws while open keep it).
     this.openedAt ??= this.plugin.settingsEditCount();
-    this.licenseDraft = this.licenseRejected || this.plugin.settings.licenseKey;
-    this.licenseDrawn = this.licenseDraft;
+    // A draw, not a visit: Obsidian may draw the tab more than once as it opens, so the key
+    // rejected on close stays until the field is edited or a key is activated.
+    this.licenseDrawn = this.licenseRejected || this.closedDraft || this.plugin.settings.licenseKey;
+    // A key being pasted when the tab redrew (an adoption): still in the field, still unverified.
+    this.licenseDraft = this.carriedDraft || this.licenseDrawn;
+    this.carriedDraft = "";
 
     this.renderLoadFailure(containerEl);
     this.renderLicense(containerEl);
@@ -123,54 +137,52 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
   }
 
   /**
-   * Another device's settings were adopted: redraw now, or, while focus is inside the tab (a
-   * field being typed in), as soon as it leaves. Its blur commits the field first.
+   * Another device's settings were adopted: redraw now, so no control shows the old value (an
+   * "on" toggle for a setting another device turned off), keeping what the user is in the
+   * middle of. Deferring the redraw until focus left the tab was tried and failed: focus sits on
+   * a row or a toggle after almost any click, so the tab stayed stale, and the pointer and
+   * focus bookkeeping it needed lost typed values and clicks.
    */
   refreshAfterAdoption(): void {
     const el = this.containerEl;
     if (!el.isConnected) return;
     const doc = el.ownerDocument;
-    if (!el.contains(doc.activeElement)) {
-      this.display();
-      return;
+    const active = doc.activeElement;
+    const place = controlPlace(el, active);
+    const caret = active?.instanceOf(HTMLInputElement) ? [active.selectionStart, active.selectionEnd] : null;
+    // What the user is in the middle of, which the redraw would otherwise drop: text typed and
+    // not committed (or rejected, with its error), and a licence key not yet verified.
+    const typed: Array<{ place: { name: string; index: number }; value: string }> = [];
+    for (const input of Array.from(el.querySelectorAll<HTMLInputElement>("input[data-tcb-uncommitted]"))) {
+      const at = controlPlace(el, input);
+      if (at) typed.push({ place: at, value: input.value });
     }
-    if (this.redrawArmed) return;
-    this.redrawArmed = true;
-    const win = doc.defaultView;
-    let pointerDown = false;
-    const onPointerDown = (): void => {
-      pointerDown = true;
-    };
-    const redraw = (): void => {
-      el.removeEventListener("focusout", onFocusOut);
-      el.removeEventListener("pointerdown", onPointerDown, true);
-      this.redrawArmed = false;
-      if (!el.isConnected) return;
-      const place = controlPlace(el, doc.activeElement);
-      this.display();
-      if (place) findControl(el, place)?.focus();
-    };
-    const onFocusOut = (): void => {
-      // After the blur commit and the focus move have both happened, and also when focus moved
-      // to another control in the tab (straight onto a toggle another device just changed).
-      win?.setTimeout(() => {
-        if (!pointerDown) {
-          redraw();
-          return;
-        }
-        // A click: let it land on the control under the pointer before that is replaced.
-        doc.addEventListener("pointerup", () => win.setTimeout(redraw, 0), { once: true });
-      }, 0);
-    };
-    el.addEventListener("pointerdown", onPointerDown, true);
-    el.addEventListener("focusout", onFocusOut);
+    if (this.licenseDraft !== this.licenseDrawn) this.carriedDraft = this.licenseDraft;
+    this.display();
+    for (const { place: at, value } of typed) {
+      const input = findControl(el, at);
+      if (!input?.instanceOf(HTMLInputElement)) continue;
+      input.value = value;
+      markUncommitted(input, true);
+      // Re-validates it: a rejected value shows its error again, and a field applied as typed
+      // keeps what was typed.
+      input.dispatchEvent(new Event("input"));
+    }
+    const target = place ? findControl(el, place) : null;
+    target?.focus();
+    if (caret && target?.instanceOf(HTMLInputElement)) target.setSelectionRange(caret[0], caret[1]);
   }
 
-  private redrawArmed = false;
+  /** A licence key being pasted as the tab redrew; see display. */
+  private carriedDraft = "";
   /** settingsEditCount when the tab opened; see flushSettings. */
   private openedAt: number | undefined = undefined;
 
   hide(): void {
+    // A key rejected as the user left (the blur before a click on another tab or the close
+    // button): the error was on screen for a moment only. Told in a notice, and put back in the
+    // field on the next visit.
+    if (this.licenseRejected) this.rejectedOnClose(this.licenseRejected);
     // A stale "that key could not be verified" reappearing days later, on a tab
     // the user opened for something else, reads like a fresh failure.
     this.licenseMessage = "";
@@ -185,10 +197,12 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     // The tab is gone, so a rejection is told in a notice; the stored licence is unchanged.
     if (this.licenseDraft.trim() !== this.licenseDrawn.trim()) {
       void this.activate(true).then(() => {
-        if (this.licenseRejected || this.licenseMessage) new Notice(this.licenseMessage, 12000);
-        // Told once, in the notice: not again, as if new, on the next visit.
+        if (this.licenseRejected) this.rejectedOnClose(this.licenseRejected);
+        else if (this.licenseMessage) new Notice(this.licenseMessage, 12000);
         this.licenseRejected = "";
         this.licenseMessage = "";
+        // Dealt with: that hide() must not verify and announce it a second time.
+        this.licenseDraft = this.licenseDrawn;
       });
     }
     void this.plugin.flushSettings(this.openedAt);
@@ -224,6 +238,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
           .setValue(this.licenseDraft)
           .onChange((value) => {
             this.licenseDraft = value;
+            this.closedDraft = "";
           });
         text.inputEl.addEventListener("blur", () => void this.activate(true));
         text.inputEl.addEventListener("keydown", (event: KeyboardEvent) => {
@@ -262,12 +277,29 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     }
   }
 
-  /** `fromBlur`: focus merely moved; a click on Activate or Enter is a deliberate request. */
   /** A redraw, unless the tab has closed: drawing a closed tab set `openedAt` for no visit. */
   private redrawIfShown(): void {
     if (this.containerEl.isConnected) this.display();
   }
 
+  /**
+   * A key rejected with the tab closed or closing: told in a notice that says where the key is
+   * (the settings are gone, so not "the field above"). The key is put back in the field on the
+   * next visit, to be repaired rather than pasted again: kept apart from licenseRejected, which
+   * the next hide() clears, and Obsidian calls hide() on the last tab shown as settings reopen.
+   */
+  private rejectedOnClose(key: string): void {
+    this.closedDraft = key;
+    new Notice(
+      `${this.licenseError || "That key could not be verified."} Your existing license is unchanged. The key you pasted will be in the license field the next time you open these settings, so you can check it for a missing character or a line break.`,
+      15000
+    );
+  }
+
+  /** Why the last key was rejected, without the "field above" advice; see rejectedOnClose. */
+  private licenseError = "";
+
+  /** `fromBlur`: focus merely moved; a click on Activate or Enter is a deliberate request. */
   private async activate(fromBlur = false): Promise<void> {
     const key = this.licenseDraft.trim();
     // Blur fires on any focus change, including clicking another setting, so an
@@ -295,12 +327,14 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     const result = LicenseManager.verify(key);
     if (!result.valid) {
       this.licenseRejected = this.licenseDraft;
+      this.licenseError = result.error ?? "";
       this.licenseMessage = `${result.error ?? "That key could not be verified."} Your existing license is unchanged — the key you pasted is still in the field above, so you can check it for a missing character or a line break.`;
       this.redrawIfShown();
       return;
     }
 
     const wasPro = this.plugin.settings.isPro;
+    this.closedDraft = "";
     this.plugin.settings.licenseKey = key;
     this.licenseRejected = "";
     this.licenseMessage = "";
@@ -630,10 +664,12 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
             return;
           }
           text.setValue(result.value);
+          markUncommitted(text.inputEl, false);
           drawn = result.value;
           options.apply(result.value);
           void this.plugin.saveSettings();
         };
+        text.inputEl.addEventListener("input", () => markUncommitted(text.inputEl, text.getValue() !== drawn));
         text.inputEl.addEventListener("blur", commit);
         text.inputEl.addEventListener("keydown", (event: KeyboardEvent) => {
           if (event.key === "Enter") commit();
@@ -773,8 +809,10 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
         const error = validate?.(trimmed);
         if (error) {
           errorEl = showFieldError(setting.descEl, error);
+          markUncommitted(text.inputEl, true); // rejected: not applied, kept across a redraw
           return;
         }
+        markUncommitted(text.inputEl, false);
         this.plugin.settings[key] = trimmed;
         this.plugin.saveSettingsSoon();
       })

@@ -1037,9 +1037,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     this.applyLicense();
     this.invalidatePreview();
     this.renderStatusBar();
-    // Not while the user is in it: the redraw drops an uncommitted field and the licence draft.
-    // It redraws as soon as focus leaves the tab instead, so no control keeps showing the old
-    // value (an "on" toggle for a setting another device turned off).
+    // Keeps a field being typed in, its error, the licence draft and focus; see there.
     this.settingTab?.refreshAfterAdoption();
     if (wasUnreadable) {
       this.unreadableNotice?.hide();
