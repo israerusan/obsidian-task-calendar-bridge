@@ -29,6 +29,8 @@ import {
   TaskLane,
   CalendarWriter,
   entitlements,
+  carriedPublishError,
+  planFollowUp,
   planPublish,
   planReport,
   publishCollision,
@@ -627,7 +629,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
         // The settings changed while the file was written (publishing turned on, a folder
         // excluded): this calendar is not published under them; the export runs again below.
         // The recorded publish state is kept meanwhile: cleared, a failure read as published.
-        publishError = this.settings.lastExport?.publishError;
+        publishError = carriedPublishError(this.settings.lastExport, check.path);
         carried = publishError !== undefined;
       } else {
         // Tracked separately from the vault write. Deriving "does the published
@@ -641,6 +643,12 @@ export default class TaskCalendarBridgePlugin extends Plugin {
           publishError = describeError(error);
         } finally {
           this.publishingFor = null;
+        }
+        // Stopped halfway because the settings changed (publishStillCurrent): not published, and
+        // not "no error" either.
+        if (publishedTo === undefined && publishError === undefined && generation !== this.settingsGeneration()) {
+          publishError = carriedPublishError(this.settings.lastExport, check.path);
+          carried = publishError !== undefined;
         }
       }
 
@@ -669,7 +677,9 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       if (vaultRecord) this.settings.lastExport = lastExport;
       this.renderStatusBar();
 
-      if (showNotice) {
+      // A stale export asked for by the user runs again with its own notice: reporting this one
+      // too said "Exported" twice, the first for a calendar already out of date.
+      if (showNotice && !(stale && planFollowUp({ stale, scope, showNotice }) === "enqueue")) {
         // The formatter reports whether it spent the once-per-session upsell,
         // rather than reaching back into the plugin to set a flag.
         const summary = summariseExport(carried ? { ...report, publishError: undefined } : report, this.capNoticeShown, this.settings.isPro);
@@ -680,10 +690,10 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       await this.fail(scope, rawPath, describeError(error));
       // Failed under settings that have since changed (a path fixed while the write to the old
       // one failed): the new settings get their own export.
-      if (generation !== "" && generation !== this.settingsGeneration()) this.exportAgain(scope, showNotice);
+      this.followUp(scope, showNotice, generation !== "" && generation !== this.settingsGeneration());
       return;
     }
-    if (stale) this.exportAgain(scope, showNotice);
+    this.followUp(scope, showNotice, stale);
     if (scope === "current note") return; // nothing persisted to save
 
     // Outside the try on purpose: the calendar is already written, so a data.json failure must
@@ -847,16 +857,13 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     return this.publishingFor === null || this.publishingFor === this.settingsGeneration();
   }
 
-  /**
-   * The settings changed under a finished export: a whole-vault one runs again (queued after
-   * this one, not awaited: this runs inside the export lane); a one-note one says so.
-   */
-  private exportAgain(scope: string, showNotice: boolean): void {
-    if (scope !== "current note") void this.exportVaultTasks(showNotice);
-    else if (showNotice) new Notice("Settings changed while exporting this note. Run the export again for the new settings.", 8000);
+  /** See planFollowUp. An enqueued export runs after this one (not awaited: this runs inside the lane). */
+  private followUp(scope: string, showNotice: boolean, stale: boolean): void {
+    const next = planFollowUp({ stale, scope, showNotice });
+    if (next === "enqueue") void this.exportVaultTasks(true);
+    else if (next === "schedule") this.exportLane.schedule();
+    else if (next === "notice") new Notice("Settings changed while exporting this note. Run the export again for the new settings.", 8000);
   }
-  /** Settings adopted from another device (not the echo of this device's own save). */
-  private externalAdopted = 0;
 
   /**
    * An export gave up on settings that changed under it: run it again once they settle, if
@@ -868,15 +875,20 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     if (!showNotice) return;
     new Notice(
       again
-        ? "Settings changed while exporting, so nothing was written yet. It runs again in a moment."
-        : "Settings changed while exporting, so nothing was written. Run the export again.",
+        ? "Settings changed while exporting, so nothing was written. Auto-export tries again once they settle."
+        : "Settings changed while exporting, so nothing was written. Run the export again once they settle.",
       8000
     );
   }
 
-  /** Changes when any setting does, in this session or adopted from another device. */
+  /**
+   * What an export's settings were, to tell whether they changed under it: the export inputs
+   * themselves (exportInputs), not a count of saves. The export record and view toggles are no
+   * input: counted, another device's record arriving mid-export made this one start over, and
+   * its own record then did the same to that device.
+   */
   private settingsGeneration(): string {
-    return `${this.settingsEdits}:${this.externalAdopted}`;
+    return this.exportInputs();
   }
 
   /** What this licence allows, derived in one place rather than at 22 call sites. */
@@ -1158,7 +1170,6 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       return;
     }
     if (outcome === "ignored") return;
-    this.externalAdopted++;
     if (outcome.notice) new Notice(outcome.notice, 15000);
     // The licence as the file has it, without a save: saving here would echo the change back.
     this.applyLicense();

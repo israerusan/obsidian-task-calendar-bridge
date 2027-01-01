@@ -1213,6 +1213,26 @@ const settings = (over = {}) => ({
   }
 }
 
+// --- carriedPublishError / planFollowUp: an export whose settings changed under it -----------
+{
+  const { carriedPublishError, planFollowUp } = app;
+  const record = { at: "2026-12-30T10:00:00.000Z", path: "Calendar/tasks.ics", eventCount: 3, publishError: "EACCES" };
+  assert.equal(carriedPublishError(record, "calendar/tasks.ics"), "EACCES", "the same calendar's failure is kept (isSameFile)");
+  assert.equal(carriedPublishError(record, "Calendar/note.ics"), undefined, "never the vault feed's failure under a one-note export");
+  assert.equal(carriedPublishError({ ...record, error: "write failed" }, "Calendar/tasks.ics"), undefined, "not from a failed export");
+  assert.equal(carriedPublishError(null, "Calendar/tasks.ics"), undefined);
+
+  assert.equal(planFollowUp({ stale: false, scope: "whole vault", showNotice: true }), "none");
+  assert.equal(planFollowUp({ stale: true, scope: "whole vault", showNotice: true }), "enqueue", "asked for: runs again, with its notice");
+  assert.equal(
+    planFollowUp({ stale: true, scope: "whole vault", showNotice: false }),
+    "schedule",
+    "unattended: back through the lane, which checks the licence and auto-export when it runs"
+  );
+  assert.equal(planFollowUp({ stale: true, scope: "current note", showNotice: true }), "notice");
+  assert.equal(planFollowUp({ stale: true, scope: "current note", showNotice: false }), "none");
+}
+
 fs.unlinkSync(outfile);
 fs.unlinkSync(coreOut);
 console.log("app tests passed");

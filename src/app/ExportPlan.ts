@@ -196,13 +196,37 @@ export function planPublish(input: PublishInput): PublishStep {
   if (input.rights.publishIsInert) return { kind: "inert", error: input.inertMessage };
   if (input.rights.publish && !input.supported) {
     // Recording "no publish error" here would erase a failure the desktop reported, and the
-    // record syncs back, so the desktop would show a clean feed that is still stale. isSameFile,
-    // not ===: `calendar/tasks.ics` typed on the phone is the desktop's `Calendar/tasks.ics`.
-    const previous = input.previous;
-    const carried = previous && !previous.error && isSameFile(previous.path, input.path) ? previous.publishError : undefined;
-    return { kind: "carry", error: carried };
+    // record syncs back, so the desktop would show a clean feed that is still stale.
+    return { kind: "carry", error: carriedPublishError(input.previous, input.path) };
   }
   return { kind: "publish" };
+}
+
+/**
+ * The publish failure already recorded for the calendar at `path`, kept by an export that did
+ * not publish (a phone; settings that changed under it): recorded as "no error", a failing feed
+ * read as published. Only that calendar's own, from a successful export: isSameFile, not ===
+ * (`calendar/tasks.ics` typed on the phone is the desktop's `Calendar/tasks.ics`), and never
+ * the vault feed's failure under a one-note export.
+ */
+export function carriedPublishError(previous: LastExport | null, path: string): string | undefined {
+  return previous && !previous.error && isSameFile(previous.path, path) ? previous.publishError : undefined;
+}
+
+/**
+ * What follows an export whose settings changed after it was built (`stale`; it may also have
+ * failed): none when they did not; a whole-vault export asked for by the user runs again with
+ * its notice ("enqueue"); an unattended one goes back through the auto-export lane ("schedule"),
+ * which checks the licence and the auto-export setting when it runs, so a lapsed licence or
+ * auto-export just turned off never exports on its own (and repeats coalesce); a one-note
+ * export asked for says so ("notice").
+ */
+export type FollowUp = "none" | "enqueue" | "schedule" | "notice";
+
+export function planFollowUp(input: { stale: boolean; scope: string; showNotice: boolean }): FollowUp {
+  if (!input.stale) return "none";
+  if (input.scope === "current note") return input.showNotice ? "notice" : "none";
+  return input.showNotice ? "enqueue" : "schedule";
 }
 
 /** Step two: what the user is shown, and what is persisted so it survives a restart. */
