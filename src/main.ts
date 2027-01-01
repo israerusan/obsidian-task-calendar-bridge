@@ -547,6 +547,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     collect: () => Promise<{ tasks: CalendarTask[]; skipped: SkippedTask[]; totalFound: number; capped: number }>
   ): Promise<void> {
     let stale = false;
+    let generation = "";
     // Read when the export runs, not when it was queued: a queued one-note export kept a path
     // the vault calendar had since moved to, and the check below compared only the new paths.
     let rawPath = pathOf();
@@ -559,7 +560,6 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       let collected: Awaited<ReturnType<typeof collect>> | undefined;
       let built: ReturnType<typeof buildCalendar> | undefined;
       let check: Extract<ReturnType<typeof precheckExport>, { ok: true }> | undefined;
-      let generation = "";
       for (let attempt = 1; attempt <= 3 && !this.unloaded; attempt++) {
         generation = this.settingsGeneration();
         rawPath = pathOf();
@@ -678,6 +678,9 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       }
     } catch (error) {
       await this.fail(scope, rawPath, describeError(error));
+      // Failed under settings that have since changed (a path fixed while the write to the old
+      // one failed): the new settings get their own export.
+      if (generation !== "" && generation !== this.settingsGeneration()) this.exportAgain(scope, showNotice);
       return;
     }
     if (stale) this.exportAgain(scope, showNotice);
@@ -818,6 +821,23 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   }
 
   private settingsEdits = 0;
+
+  /** Every setting the calendar file is built, written or published from, as one key. */
+  private exportInputs(): string {
+    const {
+      lastExport: _lastExport,
+      ownedPaths: _ownedPaths,
+      hasOnboarded: _hasOnboarded,
+      weekStart: _weekStart,
+      showWeekNumbers: _showWeekNumbers,
+      previewShowCapped: _previewShowCapped,
+      showReleaseNotes: _showReleaseNotes,
+      lastSeenVersion: _lastSeenVersion,
+      licenseEmail: _licenseEmail,
+      ...inputs
+    } = this.settings;
+    return JSON.stringify(inputs);
+  }
 
   /** The settings generation a publish in progress was built from; see publishStillCurrent. */
   private publishingFor: string | null = null;
@@ -1123,6 +1143,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     }
     if (this.unloaded || seq < this.externalApplied) return;
     const wasUnreadable = this.store.unreadable;
+    const exportedFrom = this.exportInputs();
     const outcome = this.store.adoptExternal(raw, generation);
     if (outcome === "invalid") {
       // Half-written: not a result, so it supersedes nothing (an older good read still counts).
@@ -1141,6 +1162,11 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     if (outcome.notice) new Notice(outcome.notice, 15000);
     // The licence as the file has it, without a save: saving here would echo the change back.
     this.applyLicense();
+    // A synced change to what the calendar is built from (a folder excluded, a new output path)
+    // exports it, as a change made here does: the calendar file itself may not sync, and without
+    // a note edit it stayed as the old settings left it. Not for the export record or view
+    // toggles, or every device's export would make every other device export again.
+    if (this.exportInputs() !== exportedFrom && this.entitlements().autoExport) this.exportLane.schedule();
     this.invalidatePreview();
     this.renderStatusBar();
     // Keeps a field being typed in, its error, the licence draft and focus; see there.
