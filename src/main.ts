@@ -68,6 +68,13 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   private externalRecheck = false;
   /** Bumped per external read; only the latest read's result may be adopted. */
   private externalSeq = 0;
+  /** The newest external read that produced an outcome; older results are stale. */
+  private externalApplied = 0;
+  /** A pending one-shot retry after a failed external read (a timer handle), or 0. */
+  private externalRetry = 0;
+  /** Release notes and first-run guidance have run (or been decided) this session. */
+  private startupGuidanceDone = false;
+  private layoutIsReady = false;
   /** The sticky "could not read its settings file" notice, hidden once the file is read. */
   private unreadableNotice: Notice | null = null;
   private notes!: ParseIndex;
@@ -304,11 +311,22 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       // first, so a recovered session still gets its release notes and first-run guidance.
       if (this.store.unreadable) await this.onExternalSettingsChange();
       if (this.unloaded) return;
-      // Release notes are decided before first-run guidance marks the vault as onboarded: a
-      // vault that was never onboarded is a fresh install, and a fresh install has nothing new.
-      this.checkForUpdateNotes();
-      this.showFirstRunGuidance();
+      this.layoutIsReady = true;
+      this.runStartupGuidance();
     });
+  }
+
+  /**
+   * Release notes, then first-run guidance, once per session and only with readable settings:
+   * a session that recovers its settings file later runs them then (onExternalSettingsChange).
+   */
+  private runStartupGuidance(): void {
+    if (this.startupGuidanceDone || this.settingsUnreadable || this.unloaded) return;
+    this.startupGuidanceDone = true;
+    // Release notes are decided before first-run guidance marks the vault as onboarded: a
+    // vault that was never onboarded is a fresh install, and a fresh install has nothing new.
+    this.checkForUpdateNotes();
+    this.showFirstRunGuidance();
   }
 
   /**
@@ -386,6 +404,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     // or worse, a settings snapshot — into a vault whose plugin instance is gone.
     this.exportLane.cancel();
     this.saveLane.cancel();
+    if (this.externalRetry) window.clearTimeout(this.externalRetry);
     this.notes.clear();
     this.writer.forget();
     this.preview.clear();
@@ -961,16 +980,26 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       return;
     }
     const generation = this.store.generation;
-    // Two notifications close together: the later read is the newer file, and the earlier one
-    // finishing last must not put the older settings back.
+    // Two notifications close together: the later read is the newer file, so an earlier read
+    // finishing after a later one has been applied must not put older settings back. Only a read
+    // that produced something counts: a later one that failed (mid-rename) must not void a good one.
     const seq = ++this.externalSeq;
     let raw: string;
     try {
       raw = await this.app.vault.adapter.read(this.dataPath());
     } catch {
-      return; // mid-sync or gone: keep what is in memory
+      // Mid-sync (EBUSY, or gone for a moment in a write-and-rename): one more look shortly,
+      // since no further notification may come.
+      if (!this.unloaded && !this.externalRetry) {
+        this.externalRetry = window.setTimeout(() => {
+          this.externalRetry = 0;
+          void this.onExternalSettingsChange();
+        }, 1000);
+      }
+      return;
     }
-    if (this.unloaded || seq !== this.externalSeq) return;
+    if (this.unloaded || seq < this.externalApplied) return;
+    this.externalApplied = seq;
     const wasUnreadable = this.store.unreadable;
     const outcome = this.store.adoptExternal(raw, generation);
     if (outcome === "later") {
@@ -984,11 +1013,16 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     this.applyLicense();
     this.invalidatePreview();
     this.renderStatusBar();
-    if (this.settingTab?.containerEl.isConnected) this.settingTab.display();
+    // Not while the user is typing in it: the redraw drops an uncommitted field and the licence
+    // draft. The values shown catch up the next time the tab is opened.
+    const tab = this.settingTab?.containerEl;
+    if (tab?.isConnected && !tab.contains(tab.ownerDocument.activeElement)) this.settingTab?.display();
     if (wasUnreadable) {
       this.unreadableNotice?.hide();
       this.unreadableNotice = null;
       new Notice("Task Calendar Bridge can read its settings file again, so your settings are back.");
+      // Recovered after startup: this session's release notes and guidance were skipped for it.
+      if (this.layoutIsReady) this.runStartupGuidance();
     }
   }
 

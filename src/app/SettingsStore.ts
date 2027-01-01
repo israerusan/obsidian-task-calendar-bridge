@@ -140,11 +140,6 @@ export class SettingsStore {
     return this.writing > 0;
   }
 
-  /** A write of ours is scheduled, queued or running. */
-  get busy(): boolean {
-    return this.writing > 0 || this.lane.isScheduled;
-  }
-
   /** Bumped as each write of ours starts; see adoptExternal. */
   get generation(): number {
     return this.writes;
@@ -156,9 +151,14 @@ export class SettingsStore {
   private writing = 0;
   private writes = 0;
 
+  /**
+   * A write finished. The deferred re-read runs as soon as nothing is being written, even with
+   * another write scheduled: the merge keeps that write's pending keys, and waiting for it let
+   * it overwrite the outside change before anyone had read it.
+   */
   private settled(): void {
     this.writing--;
-    if (this.writing === 0 && !this.lane.isScheduled) this.onIdle?.();
+    if (this.writing === 0) this.onIdle?.();
   }
 
   private async dataFileExists(): Promise<boolean> {
@@ -239,9 +239,13 @@ export class SettingsStore {
     if (!this.canWrite()) return;
     this.writing++;
     this.writes++;
-    this.base = snapshot(this.settings);
+    // The merge base moves only once the bytes are on disk. Moved before a write that then
+    // failed (EBUSY while a sync client held the file), the unsaved edit looked unchanged and the
+    // next synced file reverted it: a just-activated licence key vanished.
+    const written = snapshot(this.settings);
     try {
       await this.data.save(this.settings);
+      this.base = written;
     } finally {
       this.settled();
     }

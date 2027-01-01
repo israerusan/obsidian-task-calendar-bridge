@@ -1045,13 +1045,13 @@ const settings = (over = {}) => ({
     const other = { ...store.settings, lastExport: { ...(store.settings.lastExport ?? {}), publishError: "E" } };
     const saving = store.save();
     await new Promise((r) => setTimeout(r, 0));
-    assert.equal(store.busy, true);
+    assert.equal(store.writingNow, true);
     assert.equal(store.adoptExternal(JSON.stringify(other, null, 2), store.generation), "later", "a write of ours is in flight: ours is newer");
     let idle = 0;
     store.onIdle = () => idle++;
     release();
     await saving;
-    assert.equal(store.busy, false);
+    assert.equal(store.writingNow, false);
     assert.equal(idle, 1, "the caller is told when our writes settle, to re-read then");
     assert.equal(store.adoptExternal(saves[0], store.generation), "ignored", "our own write, echoed back");
     assert.equal(store.adoptExternal('{"outputPath": "Cal', store.generation), "ignored", "half-synced");
@@ -1099,7 +1099,7 @@ const settings = (over = {}) => ({
     const desktop = { ...JSON.parse(JSON.stringify(store.settings)), lastExport: { at: "x", scope: "vault", path: "a.ics", eventCount: 1, skippedCount: 0, publishError: "E" } };
     store.settings.calendarName = "Typed on the phone";
     lane.schedule();
-    assert.equal(store.busy, true, "a write is scheduled, not started");
+    assert.equal(store.writingNow, false, "a write is scheduled, not started");
     assert.deepEqual(store.adoptExternal(JSON.stringify(desktop, null, 2), store.generation), { notice: undefined });
     assert.equal(store.settings.calendarName, "Typed on the phone", "the pending local edit is kept");
     assert.equal(store.settings.lastExport.publishError, "E", "and the desktop's record is taken");
@@ -1121,6 +1121,25 @@ const settings = (over = {}) => ({
     assert.equal(store.settings.vaultOutputPath, "Mine/cal.ics", "the path changed here is not reset");
     assert.equal(store.settings.calendarName, "From phone");
     assert.equal("outputPath" in store.settings, false);
+  }
+
+  // A failed write does not move the merge base: the unsaved edit survives the next synced file.
+  {
+    const lane = new TaskLane({ timer: noTimer, delayMs: 0, run: async () => {} });
+    let fail = true;
+    const store = new SettingsStore(
+      { load: async () => ({ calendarName: "A" }), save: async () => { if (fail) throw Object.assign(new Error("busy"), { code: "EBUSY" }); }, path: () => "p", exists: async () => true },
+      lane,
+      () => true
+    );
+    await store.load();
+    const synced = { ...JSON.parse(JSON.stringify(store.settings)), timeMode: "zoned" };
+    store.settings.calendarName = "Work";
+    await store.write().catch(() => {});
+    assert.deepEqual(store.adoptExternal(JSON.stringify(synced, null, 2), store.generation), { notice: undefined });
+    assert.equal(store.settings.calendarName, "Work", "the edit that failed to save is kept");
+    assert.equal(store.settings.timeMode, "zoned", "and the other device's change is taken");
+    fail = false;
   }
 
   // A restored 1.0.x file is migrated on adoption exactly as at startup.
