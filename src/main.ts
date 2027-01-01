@@ -606,7 +606,10 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       // What publishing may do, as of the settings the calendar was built from.
       const rights = this.entitlements();
 
-      await this.writer.writeToVault(check.path, built.ics, built.signature);
+      // Written only while the output path is still the one checked: moved meanwhile (the one-note
+      // path changed, the vault calendar moved onto the old one), the write is skipped and the
+      // export is stale, so it runs again (or says so) for the new path.
+      await this.writer.writeToVault(check.path, built.ics, built.signature, () => pathOf() === rawPath);
 
       // The vault write has succeeded by this point. A publishing problem is
       // reported alongside it, never as a failure of the export itself —

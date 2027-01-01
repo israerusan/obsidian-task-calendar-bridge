@@ -350,6 +350,16 @@ const settings = (over = {}) => ({
     assert.equal(vault.log.writes.length, 2);
   }
 
+  // A target that stopped being this calendar's while the checks ran is not written.
+  {
+    const vault = makeVault();
+    const writer = new CalendarWriter(vault.port, makeExternal().port, alive, owned());
+    let calls = 0;
+    const moved = () => ++calls < 2; // true at the first check, false after the first await
+    assert.deepEqual(await writer.writeToVault("Calendar/tasks.ics", ICS_A, ICS_A, moved), { wrote: false });
+    assert.equal(vault.log.writes.length, 0, "the file that is no longer the target is left alone");
+  }
+
   // Once ours is no proof of ours now: a path we wrote to, since replaced by another app's
   // calendar, is refused like any other foreign file.
   {

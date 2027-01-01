@@ -53,14 +53,20 @@ export class CalendarWriter {
     this.lastPublished.clear();
   }
 
-  async writeToVault(path: string, ics: string, signature: string): Promise<WriteResult> {
-    if (!this.lifecycle.alive()) return { wrote: false };
+  /**
+   * `stillTarget`: whether `path` is still where this calendar belongs, re-checked with the
+   * lifecycle after every await. The output path can move while the target checks run (to where
+   * another calendar now goes), and a write after that replaced a file that is no longer this one's.
+   */
+  async writeToVault(path: string, ics: string, signature: string, stillTarget: () => boolean = () => true): Promise<WriteResult> {
+    const alive = () => this.lifecycle.alive() && stillTarget();
+    if (!alive()) return { wrote: false };
     const target = this.vault.normalize(path);
     await this.assertSafeTarget(target);
     // Re-checked after every await, as the Lifecycle port promises: the plugin can be disabled
     // while any of these reads is in flight, and a write after that lands in a vault whose new
     // instance may already have written its own calendar.
-    if (!this.lifecycle.alive()) return { wrote: false };
+    if (!alive()) return { wrote: false };
 
     // "Still there" means still holding this calendar, not merely still existing. A file a sync
     // client rewrote, another device exported over, or someone edited by hand is not current,
@@ -68,10 +74,10 @@ export class CalendarWriter {
     if (await this.isCurrent(this.lastWritten.get(target), signature, () => this.holds(target, signature))) {
       return { wrote: false };
     }
-    if (!this.lifecycle.alive()) return { wrote: false };
+    if (!alive()) return { wrote: false };
 
     await this.ensureParentFolder(target);
-    if (!this.lifecycle.alive()) return { wrote: false };
+    if (!alive()) return { wrote: false };
     await this.vault.write(target, ics);
     this.lastWritten.set(target, signature);
     if (!this.ownedPaths.has(target)) this.ownedPaths.add(target);
