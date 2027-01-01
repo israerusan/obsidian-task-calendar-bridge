@@ -450,7 +450,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
 
   /** One note's tasks to the current-note file, from the editor, the file list, or the view. */
   async exportNoteTasks(file: TFile, showNotice: boolean): Promise<void> {
-    await this.runExport("current note", this.settings.currentNoteOutputPath, showNotice, async () => {
+    await this.runExport("current note", () => this.settings.currentNoteOutputPath, showNotice, async () => {
       const result = await this.notes.parse({ path: file.path, mtime: file.stat.mtime }, this.parseOptions());
       return { tasks: [...result.tasks].sort(compareTasks), skipped: result.skipped, totalFound: result.tasks.length, capped: 0 };
     });
@@ -467,7 +467,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
    * make that task wait on the chain it is already the head of — a deadlock, and a silent one.
    */
   private vaultExport(showNotice: boolean): Promise<void> {
-    return this.runExportNow("whole vault", this.settings.vaultOutputPath, showNotice, async () => {
+    return this.runExportNow("whole vault", () => this.settings.vaultOutputPath, showNotice, async () => {
       // Every setting the walk reads, taken before it (it can take a while on a large vault): one
       // changed meanwhile otherwise mixed in, such as repeating tasks turned on after the notes
       // were read without their rules. A change during the walk makes runExportSteps collect again.
@@ -514,16 +514,16 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   /** One export at a time, in the order they were asked for. */
   private async runExport(
     scope: string,
-    rawPath: string,
+    pathOf: () => string,
     showNotice: boolean,
     collect: () => Promise<{ tasks: CalendarTask[]; skipped: SkippedTask[]; totalFound: number; capped: number }>
   ): Promise<void> {
-    await this.exportLane.enqueue(() => this.runExportNow(scope, rawPath, showNotice, collect));
+    await this.exportLane.enqueue(() => this.runExportNow(scope, pathOf, showNotice, collect));
   }
 
   private async runExportNow(
     scope: string,
-    rawPath: string,
+    pathOf: () => string,
     showNotice: boolean,
     collect: () => Promise<{ tasks: CalendarTask[]; skipped: SkippedTask[]; totalFound: number; capped: number }>
   ): Promise<void> {
@@ -531,7 +531,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     this.exportsRunning++;
     this.refreshCalendarViews();
     try {
-      await this.runExportSteps(scope, rawPath, showNotice, collect);
+      await this.runExportSteps(scope, pathOf, showNotice, collect);
     } finally {
       this.exportsRunning--;
       this.refreshCalendarViews();
@@ -540,45 +540,59 @@ export default class TaskCalendarBridgePlugin extends Plugin {
 
   private async runExportSteps(
     scope: string,
-    rawPath: string,
+    pathOf: () => string,
     showNotice: boolean,
     collect: () => Promise<{ tasks: CalendarTask[]; skipped: SkippedTask[]; totalFound: number; capped: number }>
   ): Promise<void> {
-    const check = precheckExport({
-      settingsUnreadable: this.settingsUnreadable,
-      dataPath: this.dataPath(),
-      rawPath,
-      vaultOutputPath: this.settings.vaultOutputPath,
-      currentNoteOutputPath: this.settings.currentNoteOutputPath,
-    });
-    if (!check.ok) {
-      // Unreadable settings is not an export failure to record — recording it
-      // would mean writing to the very file we just said we cannot trust.
-      if (this.settingsUnreadable) new Notice(check.message, 10000);
-      else await this.fail(scope, rawPath, check.message);
-      return;
-    }
-
+    // Read when the export runs, not when it was queued: a queued one-note export kept a path
+    // the vault calendar had since moved to, and the check below compared only the new paths.
+    let rawPath = pathOf();
     try {
-      // Collected and built from one set of settings: a change while the walk ran (here or
-      // adopted from another device: a folder excluded, publishing turned on) collects again, so
-      // a feed is never built under the old filter and published under the new settings. Three
-      // tries, so typing in the settings tab cannot hold an export off for ever.
-      let collected: Awaited<ReturnType<typeof collect>>;
-      let built: ReturnType<typeof buildCalendar>;
-      for (let attempt = 1; ; attempt++) {
-        const generation = this.settingsGeneration();
+      // Checked, collected and built from one set of settings: a change while the walk ran (here
+      // or adopted from another device: a folder excluded, publishing turned on, a path moved)
+      // starts again, so a calendar is never built under the old settings and written or
+      // published under the new. After three tries nothing is written: the last good calendar
+      // stays, and the export runs again once the settings have settled.
+      let collected: Awaited<ReturnType<typeof collect>> | undefined;
+      let built: ReturnType<typeof buildCalendar> | undefined;
+      let check: Extract<ReturnType<typeof precheckExport>, { ok: true }> | undefined;
+      let generation = "";
+      for (let attempt = 1; attempt <= 3 && !this.unloaded; attempt++) {
+        generation = this.settingsGeneration();
+        rawPath = pathOf();
+        const checked = precheckExport({
+          settingsUnreadable: this.settingsUnreadable,
+          dataPath: this.dataPath(),
+          rawPath,
+          vaultOutputPath: this.settings.vaultOutputPath,
+          currentNoteOutputPath: this.settings.currentNoteOutputPath,
+        });
+        if (!checked.ok) {
+          // Unreadable settings is not an export failure to record — recording it
+          // would mean writing to the very file we just said we cannot trust.
+          if (this.settingsUnreadable) new Notice(checked.message, 10000);
+          else await this.fail(scope, rawPath, checked.message);
+          return;
+        }
         const options = this.calendarOptions();
-        collected = await collect();
+        const gathered = await collect();
+        if (generation !== this.settingsGeneration()) continue;
+        collected = gathered;
+        check = checked;
         built = buildCalendar({
-          tasks: collected.tasks,
-          skipped: collected.skipped,
+          tasks: gathered.tasks,
+          skipped: gathered.skipped,
           options,
           // Read once, here, rather than reached for in the middle of building the file.
           vaultName: this.app.vault.getName(),
           now: new Date(),
         });
-        if (generation === this.settingsGeneration() || attempt === 3 || this.unloaded) break;
+        break;
+      }
+      if (this.unloaded) return;
+      if (!built || !collected || !check) {
+        this.settingsKeptChanging(scope, showNotice);
+        return;
       }
       // What publishing may do, as of the settings the calendar was built from.
       const rights = this.entitlements();
@@ -606,6 +620,10 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       } else if (step.kind === "carry") {
         publishError = step.error;
         carried = publishError !== undefined;
+      } else if (generation !== this.settingsGeneration()) {
+        // The settings changed while the file was written (publishing turned on, a folder
+        // excluded): this calendar is not published under them. The next export publishes.
+        this.settingsKeptChanging(scope, false);
       } else {
         // Tracked separately from the vault write. Deriving "does the published
         // copy need updating?" from "did the vault file change?" would skip the
@@ -787,10 +805,21 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   }
 
   private settingsEdits = 0;
+  /** Settings adopted from another device (not the echo of this device's own save). */
+  private externalAdopted = 0;
+
+  /**
+   * An export gave up on settings that changed under it: run it again once they settle, if
+   * exports run on their own; otherwise say so (when the export was asked for).
+   */
+  private settingsKeptChanging(scope: string, showNotice: boolean): void {
+    if (scope !== "current note" && this.entitlements().autoExport) this.exportLane.schedule();
+    else if (showNotice) new Notice("Settings changed while exporting, so nothing was written. Run the export again.", 8000);
+  }
 
   /** Changes when any setting does, in this session or adopted from another device. */
   private settingsGeneration(): string {
-    return `${this.settingsEdits}:${this.externalApplied}`;
+    return `${this.settingsEdits}:${this.externalAdopted}`;
   }
 
   /** What this licence allows, derived in one place rather than at 22 call sites. */
@@ -1061,6 +1090,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       return;
     }
     if (outcome === "ignored") return;
+    this.externalAdopted++;
     if (outcome.notice) new Notice(outcome.notice, 15000);
     // The licence as the file has it, without a save: saving here would echo the change back.
     this.applyLicense();
