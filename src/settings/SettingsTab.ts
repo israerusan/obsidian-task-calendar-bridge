@@ -38,6 +38,16 @@ function showFieldError(host: HTMLElement, message: string): HTMLElement {
   return el;
 }
 
+/**
+ * The settings tab's line for a recorded publish failure. A lapsed Pro is not a failure but a
+ * stopped feed (the view's pill says "Publishing stopped"); on a phone a real failure is the
+ * desktop's, carried over, and the phone must not claim it as its own.
+ */
+export function publishStatusText(error: string, isPro: boolean, publishesHere: boolean): string {
+  if (!isPro) return `Publishing stopped: ${error}`;
+  return publishesHere ? `Publishing outside the vault failed: ${error}` : `Your desktop reported that publishing failed: ${error}`;
+}
+
 export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
   plugin: PluginHost;
   private licenseDraft = "";
@@ -302,14 +312,9 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
       });
       // A publish that fails on every silent auto-export leaves subscribers on a
       // stale calendar; without this the only signal was a one-off notice.
-      if (last.publishError) {
-        // On a phone the failure is the desktop's, carried over (the view words it the same way).
-        showFieldError(
-          info,
-          isPublishSupported()
-            ? `Publishing outside the vault failed: ${last.publishError}`
-            : `Your desktop reported that publishing failed: ${last.publishError}`
-        );
+      // Only while publishing is on, as in the view: switched off, there is nothing to fix.
+      if (last.publishError && this.plugin.settings.publishEnabled) {
+        showFieldError(info, publishStatusText(last.publishError, this.plugin.settings.isPro, isPublishSupported()));
       }
     }
   }

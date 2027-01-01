@@ -34,7 +34,8 @@ so nothing is duplicated in a calendar you have already imported.
   desktop had just recorded, and a setting or license key changed elsewhere
   reverted. The plugin now picks up the synced file (a half-synced one is
   ignored), and a settings file that could not be read at startup is picked up
-  as soon as it can be, instead of holding every change until a restart.
+  once it is restored or fixed (or a moment later, if something only had it
+  locked), instead of holding every change until a restart.
 - **The settings tab rebuilt itself after every change**, dropping keyboard
   focus: Obsidian counted each of the plugin's own saves as a change from
   elsewhere. It now redraws only for a real one.
@@ -120,7 +121,7 @@ so nothing is duplicated in a calendar you have already imported.
   publishes no longer share one temporary file name.
 - **Renaming a task to include "DTSTAMP:" could be skipped** as unchanged: the
   change check stripped part of its title along with the timestamp line.
-- A publish folder at the root of a drive (`D:\`) is now created correctly.
+- A publish folder of `/` (the filesystem root) is now accepted.
 
 ### Known limitation
 

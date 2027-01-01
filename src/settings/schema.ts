@@ -63,7 +63,10 @@ export interface TaskCalendarBridgeSettings {
   publishEnabled: boolean;
   publishPath: string;
   lastExport: LastExport | null;
-  /** Paths this plugin created, so it never overwrites a file it does not own. */
+  /**
+   * Paths this plugin has written. Not an overwrite guard (ownership is decided by the file's
+   * PRODID, see isOwnCalendar); read only as a sign that a vault is an upgrade, not a fresh install.
+   */
   ownedPaths: string[];
   hasOnboarded: boolean;
   /** Which day the calendar view's weeks start on. `locale` follows Obsidian's language. */

@@ -93,8 +93,6 @@ export function sampleSkips(skipped: SkippedTask[]): SkippedTask[] {
  * everyone subscribed to the feed re-download an identical calendar.
  */
 export function icsSignature(ics: string): string {
-  // The owner marker says who publishes, not what the calendar holds: a file written by another
-  // device of the same vault before its id synced is still current.
   // Whole content lines only (line start, multiline flag): a task titled "Meeting DTSTAMP:alpha"
   // had part of its SUMMARY stripped, so renaming it to "…beta" looked unchanged and was skipped.
   return ics.replace(/^DTSTAMP:[^\r\n]*/gm, "");

@@ -292,6 +292,9 @@ export default class TaskCalendarBridgePlugin extends Plugin {
 
     this.app.workspace.onLayoutReady(() => {
       if (this.unloaded) return;
+      // Unreadable at load is often a lock (a sync client, antivirus) released moments later,
+      // which changes nothing on disk, so Obsidian would never report it: look once more.
+      if (this.store.unreadable) void this.onExternalSettingsChange();
       // Release notes are decided before first-run guidance marks the vault as onboarded: a
       // vault that was never onboarded is a fresh install, and a fresh install has nothing new.
       this.checkForUpdateNotes();
@@ -793,10 +796,15 @@ export default class TaskCalendarBridgePlugin extends Plugin {
    * be unchanged would silently fail to persist a replacement key.
    */
   async refreshLicense(): Promise<void> {
+    this.applyLicense();
+    await this.saveSettings();
+  }
+
+  /** Pro and the licensed email, derived from the key in settings; the one place that rule lives. */
+  private applyLicense(): void {
     const result = this.settings.licenseKey ? LicenseManager.verify(this.settings.licenseKey) : undefined;
     this.settings.isPro = result?.valid ?? false;
     this.settings.licenseEmail = (result?.valid ? result.email : undefined) ?? "";
-    await this.saveSettings();
   }
 
   // --- UI --------------------------------------------------------------------
@@ -960,9 +968,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     if (outcome === "ignored") return;
     if (outcome.notice) new Notice(outcome.notice, 15000);
     // The licence as the file has it, without a save: saving here would echo the change back.
-    const result = this.settings.licenseKey ? LicenseManager.verify(this.settings.licenseKey) : undefined;
-    this.settings.isPro = result?.valid ?? false;
-    this.settings.licenseEmail = (result?.valid ? result.email : undefined) ?? "";
+    this.applyLicense();
     this.invalidatePreview();
     this.renderStatusBar();
     if (this.settingTab?.containerEl.isConnected) this.settingTab.display();

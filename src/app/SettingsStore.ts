@@ -54,8 +54,8 @@ export class SettingsStore {
         unreadable: true,
         notice:
           `Task Calendar Bridge could not read its settings file, so it has not changed anything. ` +
-          `Your license key and settings are still in ${this.data.path()} — restore or fix that file and restart Obsidian. ` +
-          `Nothing will be saved until then.`,
+          `Your license key and settings are still in ${this.data.path()}. Nothing will be saved until that file can be read: ` +
+          `it is picked up by itself once it changes (restore or fix it), or when Obsidian restarts.`,
       };
     }
 

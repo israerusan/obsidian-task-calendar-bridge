@@ -71,7 +71,8 @@ export async function publishCalendar(
   const tempPath = `${fullPath}.${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.tcb-tmp`;
 
   try {
-    // "/" (or "C:\\") trimmed to nothing above: the root itself, which mkdir("") rejects.
+    // A publish folder of "/" (the POSIX filesystem root) trims to nothing above, and mkdir("")
+    // rejects it. (A Windows drive root trims to "C:", which mkdir accepts.)
     await fs.promises.mkdir(normalized || separator, { recursive: true });
     if (!alive()) return undefined;
     // Write, then rename over the target. This is the file a calendar app polls
@@ -154,8 +155,10 @@ async function linkNoReplace(fs: NodeFs, temp: string, target: string): Promise<
   } catch (error) {
     const code = (error as { code?: unknown }).code;
     if (code === "EEXIST") return "taken";
-    if (code === "ENOTSUP" || code === "EPERM" || code === "EXDEV" || code === "EINVAL" || code === "ENOSYS" || code === "EOPNOTSUPP") return "unsupported";
-    throw error;
+    // Anything else means this filesystem cannot link here: FAT32/exFAT (a USB stick, an SD
+    // card, some virtual cloud drives) fails with a code libuv maps to EISDIR, and rethrowing
+    // it failed every first publish there for good. The rename is what 1.3.0 always did.
+    return "unsupported";
   }
 }
 
