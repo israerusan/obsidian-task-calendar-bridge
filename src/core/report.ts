@@ -93,7 +93,9 @@ export function sampleSkips(skipped: SkippedTask[]): SkippedTask[] {
  * everyone subscribed to the feed re-download an identical calendar.
  */
 export function icsSignature(ics: string): string {
-  return ics.replace(/DTSTAMP:[^\r\n]*/g, "");
+  // The owner marker says who publishes, not what the calendar holds: a file written by another
+  // device of the same vault before its id synced is still current.
+  return ics.replace(/DTSTAMP:[^\r\n]*/g, "").replace(/X-TASK-CALENDAR-BRIDGE-VAULT:[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*(?:\r?\n)?/g, "");
 }
 
 /**

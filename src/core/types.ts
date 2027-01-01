@@ -88,6 +88,12 @@ export interface IcsOptions {
   allDayReminderTime: string;
   /** Vault name, needed for a working `obsidian://open?vault=…&file=…` link. */
   vaultName: string;
+  /**
+   * Which vault's calendar this is, written as VAULT_MARK so a shared publish folder can tell two
+   * vaults apart. An id kept in data.json, not the vault name: that is each device's local folder
+   * name ("Work" here, "Work 1" on the laptop), and two devices of one vault must agree.
+   */
+  ownerId?: string;
   exportTags: boolean;
   /**
    * Whether each event names the note it came from and links back to it.

@@ -59,6 +59,10 @@ export class SettingsStore {
     const record = loaded !== null && typeof loaded === "object" ? (loaded as Record<string, unknown>) : {};
     this.settings = Object.assign({}, DEFAULT_SETTINGS, record);
     if (!Array.isArray(this.settings.ownedPaths)) this.settings.ownedPaths = [];
+    if (typeof this.settings.ownerId !== "string" || !this.settings.ownerId) {
+      // Saved with the next write; until then it is this session's, which is all it needs to be.
+      this.settings.ownerId = `v${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    }
     // The checkout link is a constant now; a persisted copy would outrank it forever and freeze
     // every install on the URL it first shipped with.
     delete (this.settings as unknown as Record<string, unknown>).purchaseUrl;

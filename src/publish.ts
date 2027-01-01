@@ -14,6 +14,7 @@ interface NodeFs {
     mkdir(path: string, options: { recursive: boolean }): Promise<unknown>;
     writeFile(path: string, data: string, encoding: string): Promise<void>;
     rename(from: string, to: string): Promise<void>;
+    copyFile(from: string, to: string, mode: number): Promise<void>;
     rm(path: string, options: { force: boolean }): Promise<void>;
     readFile(path: string, encoding: string): Promise<string>;
   };
@@ -86,7 +87,21 @@ export async function publishCalendar(
     // Only ever replace a calendar this plugin wrote. The folder a user points at may already
     // hold a file of that name (another app's feed, an export they kept); renaming over it
     // would destroy it with no undo. A missing file is fine; one that can't be read is refused.
-    const existing = await readExisting(fs, fullPath);
+    let existing = await readExisting(fs, fullPath);
+    if (existing === undefined) {
+      // Nothing there: create it exclusively rather than rename over whatever appears meanwhile.
+      // Two vaults publishing the same name at once both saw "missing" and the later rename
+      // silently replaced the first vault's feed. COPYFILE_EXCL fails instead, and the file that
+      // won is then checked like any other. (The file is new, so no subscriber reads it half-made.)
+      try {
+        await fs.promises.copyFile(tempPath, fullPath, COPYFILE_EXCL);
+        await removeQuietly(fs, tempPath);
+        return fullPath;
+      } catch (error) {
+        if ((error as { code?: unknown }).code !== "EEXIST") throw error;
+        existing = await readExisting(fs, fullPath);
+      }
+    }
     if (typeof existing === "object") {
       // Could not be read (a sync client or antivirus holding it): not proof it is someone else's.
       throw new OwnershipError(
@@ -132,6 +147,9 @@ export async function readPublishedFile(fullPath: string): Promise<string | unde
     return undefined;
   }
 }
+
+/** fs.constants.COPYFILE_EXCL: fail if the destination exists. */
+const COPYFILE_EXCL = 1;
 
 /** A publish refused because the target is someone else's file; its message is for a Notice. */
 class OwnershipError extends Error {}

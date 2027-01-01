@@ -31,6 +31,7 @@ import {
   entitlements,
   planPublish,
   planReport,
+  publishCollision,
   precheckExport,
   selectForExport,
   summariseExport,
@@ -88,7 +89,8 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       run: () => this.store.write(),
       // Every text field in the settings tab saves through here. Without this the failure is an
       // unhandled rejection and the setting silently reverts at the next restart.
-      onError: (error) => new Notice(`Task Calendar Bridge could not save its settings: ${describeError(error)}`, 10000),
+      // The same once-until-it-works report as every other save (persist), not one per typing pause.
+      onError: (error) => this.reportSaveFailure(error),
     });
     this.store = new SettingsStore(
       {
@@ -114,7 +116,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       {
         available: () => isPublishSupported(),
         read: (fullPath) => readPublishedFile(fullPath),
-        write: (folder, fileName, contents, alive) => publishCalendar(folder, fileName, contents, alive, this.app.vault.getName()),
+        write: (folder, fileName, contents, alive) => publishCalendar(folder, fileName, contents, alive, this.settings.ownerId),
       },
       { alive: () => !this.unloaded },
       {
@@ -608,14 +610,9 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     // failed write looked exactly like a successful one.
     // Always surfaced, even for auto-export: a silent failure loop leaves the
     // calendar stale with nothing anywhere to explain it.
-    // Shown BEFORE the save is attempted: when the save is what broke, awaiting
-    // it first threw and the user was told nothing at all.
     new Notice(`Task Calendar Bridge: ${message}`, 10000);
-    try {
-      await this.saveSettings();
-    } catch {
-      // Already reported above; a second failure has nothing new to tell anyone.
-    }
+    // Never throws: a save failure reports itself (persist).
+    await this.saveSettings();
   }
 
   /** The index works in paths; Obsidian's cachedRead wants the file object. */
@@ -662,13 +659,17 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       await write();
       this.saveFailureShown = false;
     } catch (error) {
-      if (this.saveFailureShown) return;
-      this.saveFailureShown = true;
-      new Notice(
-        `Task Calendar Bridge could not save its settings, so changes last only until Obsidian restarts: ${describeError(error)}`,
-        10000
-      );
+      this.reportSaveFailure(error);
     }
+  }
+
+  private reportSaveFailure(error: unknown): void {
+    if (this.saveFailureShown) return;
+    this.saveFailureShown = true;
+    new Notice(
+      `Task Calendar Bridge could not save its settings, so changes last only until Obsidian restarts: ${describeError(error)}`,
+      10000
+    );
   }
 
   /**
@@ -714,6 +715,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       allDayReminderTime: this.settings.allDayReminderTime,
       exportTags: this.settings.exportTags,
       linkToSource: this.settings.linkToSource,
+      ownerId: this.settings.ownerId,
     };
   }
 
@@ -766,17 +768,8 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     // reporting a "publishing failed" on every single export.
     // (runExportSteps already branches on this; kept so the method is safe on its own.)
     if (!isPublishSupported()) return undefined;
-    // The published name flattens the vault path ("Calendar/tasks.ics" → "Calendar-tasks.ics"),
-    // so two different outputs can land on one file, and a one-note export would replace the
-    // subscribed whole-vault feed. Changing the mapping would move every subscriber's URL, so a
-    // colliding publish is refused instead.
-    const published = (path: string): string => normalizePath(path).replace(/\//g, "-").toLowerCase();
-    const other = isSameFile(vaultPath, this.settings.vaultOutputPath) ? this.settings.currentNoteOutputPath : this.settings.vaultOutputPath;
-    if (!isSameFile(other, vaultPath) && published(other) === published(vaultPath)) {
-      throw new Error(
-        `${vaultPath} and ${other} would publish to the same file. Rename one of the two output paths in Task Calendar Bridge's settings.`
-      );
-    }
+    const collision = publishCollision(vaultPath, this.settings.vaultOutputPath, this.settings.currentNoteOutputPath);
+    if (collision) throw new Error(collision);
     return this.writer.publish({ folder: this.settings.publishPath, fileName: vaultPath.replace(/\//g, "-") }, ics, signature);
   }
 
@@ -821,17 +814,17 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     this.statusBar.setAttr("aria-label", `Task Calendar Bridge exported ${last.eventCount} events to ${last.path}${age ? ` ${age}` : ""}`);
   }
 
-  showLastReport(): void {
+  showLastReport(vaultOnly = false): void {
     // Rebuilt from the persisted record when the in-memory one is gone. Telling
     // a user "run an export first" right after the settings tab told them two
     // tasks were skipped is the worst possible moment to lose the report.
     // The latest attempt failed (a one-note export's failure is kept only here): say so, rather
     // than showing an older, successful run as if it were the last one.
-    if (this.lastFailure) {
+    if (this.lastFailure && !vaultOnly) {
       new Notice(`The last calendar export failed: ${this.lastFailure}`, 10000);
       return;
     }
-    const report = this.lastReport ?? this.reportFromSettings();
+    const report = (vaultOnly ? null : this.lastReport) ?? this.reportFromSettings();
     if (!report) {
       // A failed export has no report, but the failure is exactly what the user came to see.
       const failed = this.settings.lastExport?.error;
@@ -898,7 +891,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       previewSnapshot: () => this.previewSnapshot(),
       exportVaultTasks: (showNotice) => this.exportVaultTasks(showNotice),
       exportActiveNote: () => this.exportCurrentNoteTasks(true),
-      showLastReport: () => this.showLastReport(),
+      showLastReport: (vaultOnly) => this.showLastReport(vaultOnly),
       showPreviewReport: () => this.showPreviewReport(),
       openImportGuide: () => this.openImportGuide(),
       createSampleTaskNote: () => this.createSampleTaskNote(),

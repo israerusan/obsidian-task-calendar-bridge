@@ -23,7 +23,7 @@ await build({
 });
 
 const app = await import(`file://${outfile.replace(/\\/g, "/")}`);
-const { entitlements, precheckExport, selectForExport, buildCalendar, planPublish, planReport, summariseExport } = app;
+const { entitlements, precheckExport, selectForExport, buildCalendar, planPublish, planReport, publishCollision, summariseExport } = app;
 
 const coreOut = path.join(os.tmpdir(), `task-calendar-app-core-${Date.now()}.mjs`);
 await build({
@@ -548,6 +548,14 @@ const settings = (over = {}) => ({
     await writer.writeToVault("Calendar/tasks.ics", ICS_A, "sig");
     assert.equal(vault.log.writes.length, 2, "a fresh instance must not trust a previous one's memory");
   }
+}
+
+// --- publishCollision: the one-note copy yields, the subscribed feed never does -------------
+{
+  assert.equal(publishCollision("Calendar/tasks.ics", "Calendar/tasks.ics", "Calendar-tasks.ics"), undefined, "the whole-vault feed always publishes");
+  assert.match(publishCollision("Calendar-tasks.ics", "Calendar/tasks.ics", "Calendar-tasks.ics") ?? "", /this note's copy was not published/);
+  assert.match(publishCollision("calendar-TASKS.ics", "Calendar/tasks.ics", "Calendar-tasks.ics") ?? "", /would publish to the same file/, "case folded, as the vault does");
+  assert.equal(publishCollision("Calendar/note.ics", "Calendar/tasks.ics", "Calendar/note.ics"), undefined, "distinct names publish");
 }
 
 // --- planPublish: what an export does about the published copy -------------------------------

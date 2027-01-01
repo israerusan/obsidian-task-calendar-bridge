@@ -256,6 +256,15 @@ const md = (lines) => lines.join("\n");
   const days = entriesByDay(preview.items, "2026-03-07", "2026-03-10");
   assert.deepEqual(days.get("2026-03-09")?.map((e) => e.kind), ["continues"], "the spring-forward hour pushes the end into the 9th");
   assert.equal(days.has("2026-03-10"), false);
+
+  // Repeating daily, each occurrence measured on its own: only the one that crosses the change
+  // reaches a third day.
+  const daily = parseTasksFromMarkdown("- [ ] Watch [due:: 2026-03-01] [start:: 23:30] [duration:: 24h] 🔁 every day", "Dst.md", PRO);
+  const dp = buildPreview({ tasks: daily.tasks, skipped: [], rights: entitlements(settings({ isPro: true })), today, options: zoned, vaultName: "Vault", now: FROZEN });
+  const dd = entriesByDay(dp.items, "2026-03-05", "2026-03-10");
+  const kinds = (day) => (dd.get(day) ?? []).map((e) => e.kind).sort().join(",");
+  assert.equal(kinds("2026-03-09"), "continues,continues,repeat", "the 7th's occurrence reaches the 9th, the 8th's continues there, the 9th's starts");
+  assert.equal(kinds("2026-03-06"), "continues,repeat", "an ordinary day: yesterday's continues, today's starts");
 }
 
 // --- SharedResult: one computation at a time, never a stale answer -------------------------

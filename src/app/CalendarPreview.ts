@@ -25,6 +25,12 @@ export interface PreviewItem {
   state: PreviewState;
   /** Days after its start the event still occupies, as the file writes it (see lastEventDay). */
   spanDays: number;
+  /**
+   * For a repeating timed event: the span of the occurrence starting on `start`. Its length is
+   * elapsed time, so the occurrence that crosses a DST change can reach one day further (or
+   * less far) than the first one did. Absent when every occurrence spans `spanDays`.
+   */
+  spanAt?: (start: string) => number;
 }
 
 export interface CalendarPreview {
@@ -67,15 +73,18 @@ export function buildPreview(input: PreviewInput): CalendarPreview {
   // The zone a calendar app will show these times in: the chosen one, or (floating) the viewer's.
   const viewZone = input.options.timeMode === "zoned" && input.options.timeZone ? input.options.timeZone : Intl.DateTimeFormat().resolvedOptions().timeZone;
   const span = (task: CalendarTask): number => Math.max(0, daysBetween(task.date, lastEventDay(task, input.options.defaultDurationMinutes, viewZone)));
+  // Only a repeating, timed, single-day event (written as DURATION) can change span between
+  // occurrences; a multi-day one ends at a wall-clock DTEND, the same for every occurrence.
+  const perOccurrence = (task: CalendarTask): PreviewItem["spanAt"] =>
+    task.recurrence && task.startTime && !(task.endDate && task.endDate !== task.date)
+      ? (start) => (start === task.date ? span(task) : span({ ...task, date: start }))
+      : undefined;
   for (const task of selected.tasks) {
     const uid = createUid(task);
-    if (claimed.has(uid)) {
-      duplicates++;
-      items.push({ task, uid, state: "duplicate", spanDays: span(task) });
-      continue;
-    }
-    claimed.add(uid);
-    items.push({ task, uid, state: "exported", spanDays: span(task) });
+    const state: PreviewState = claimed.has(uid) ? "duplicate" : "exported";
+    if (state === "duplicate") duplicates++;
+    else claimed.add(uid);
+    items.push({ task, uid, state, spanDays: span(task), spanAt: perOccurrence(task) });
   }
   for (const task of input.tasks) {
     if (!inFile.has(task)) items.push({ task, uid: createUid(task), state: "capped", spanDays: span(task) });
@@ -138,11 +147,11 @@ export function entriesByDay(items: PreviewItem[], from: string, to: string): Ma
   };
 
   for (const item of items) {
-    const { task, spanDays } = item;
+    const { task, spanDays, spanAt } = item;
     // A one-off event starts once; a repeating one on every occurrence, so look back far enough
     // to catch an instance that began before the window and is still running inside it.
     const starts = task.recurrence
-      ? occurrencesBetween(task.date, task.recurrence.rrule, addDays(from, -Math.min(spanDays, MAX_REPEAT_LOOKBACK_DAYS)), to)
+      ? occurrencesBetween(task.date, task.recurrence.rrule, addDays(from, -Math.min(spanDays + (spanAt ? 1 : 0), MAX_REPEAT_LOOKBACK_DAYS)), to)
       : compareDates(task.date, to) <= 0
         ? [task.date]
         : [];
@@ -151,7 +160,7 @@ export function entriesByDay(items: PreviewItem[], from: string, to: string): Ma
       if (compareDates(start, from) >= 0) add({ item, date: start, kind });
       // Only the part of the span inside the window is walked, however long the event: a task
       // running January to June still has its June days, and costs the same as a short one.
-      const last = addDays(start, spanDays);
+      const last = addDays(start, spanAt ? spanAt(start) : spanDays);
       let day = compareDates(addDays(start, 1), from) >= 0 ? addDays(start, 1) : from;
       while (compareDates(day, last) <= 0 && compareDates(day, to) <= 0) {
         add({ item, date: day, kind: "continues" });

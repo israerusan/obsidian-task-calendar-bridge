@@ -36,7 +36,8 @@ export interface CalendarViewHost {
   previewSnapshot(): Promise<PreviewSnapshot>;
   exportVaultTasks(showNotice: boolean): Promise<void>;
   exportActiveNote(): Promise<void>;
-  showLastReport(): void;
+  /** `vaultOnly`: the persisted vault-calendar record, never a later one-note failure. */
+  showLastReport(vaultOnly?: boolean): void;
   /** The report for the tasks as they are now, rather than as last exported. */
   showPreviewReport(): void;
   openImportGuide(): void;
@@ -259,7 +260,9 @@ export class TaskCalendarView extends ItemView {
       // subscribe to — has stopped updating. Green would be a lie.
       // On a phone the failure is the desktop's, carried over, and retrying here cannot publish.
       const here = isPublishSupported();
-      const lastReport = (): void => this.host.showLastReport();
+      // The pill is about the vault calendar's published copy; a one-note failure since then
+      // would answer a different question.
+      const lastReport = (): void => this.host.showLastReport(true);
       if (!this.host.settings.isPro) {
         // Lapsed Pro with publishing still on: not a failure to retry, a switch to turn off.
         state = { cls: "is-stale", text: "Publishing stopped", detail: `${snapshot.lastExport.publishError}`, action: lastReport };

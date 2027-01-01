@@ -18,14 +18,18 @@ so nothing is duplicated in a calendar you have already imported.
   not just the first time: a path the plugin once wrote to, since replaced by
   another app's calendar, is no longer overwritten.
 - **Two vaults can no longer swap each other's published feed.** Each
-  calendar now names the vault it came from (one extra
-  `X-TASK-CALENDAR-BRIDGE-VAULT` line, ignored by calendar apps). Two vaults
+  published calendar now carries a random id for the vault it came from (one
+  extra `X-TASK-CALENDAR-BRIDGE-VAULT` line, ignored by calendar apps), kept
+  in the plugin's settings so every device of one vault shares it. Two vaults
   publishing to one folder under the same file name used to replace each
-  other's events on every export; the second is now refused with a notice.
-- **Output paths that would publish to the same file are refused.** The
-  published name flattens the vault path (`Calendar/tasks.ics` becomes
+  other's events on every export; the second is now refused with a notice,
+  including when both publish for the first time at the same moment. A
+  calendar published before 1.3.1 carries no id and is accepted.
+- **A one-note copy can no longer replace the subscribed feed.** The published
+  name flattens the vault path (`Calendar/tasks.ics` becomes
   `Calendar-tasks.ics`), so a current-note path of `Calendar-tasks.ics` made
-  every one-note export replace the subscribed whole-vault feed.
+  every one-note export replace the whole-vault feed. That note's copy is now
+  not published, with a notice; the whole-vault feed always is.
 
 ### Fixed
 
@@ -42,7 +46,7 @@ so nothing is duplicated in a calendar you have already imported.
 - **Events across a daylight-saving change.** The sidebar calendar measured a
   timed event's length in clock time, so 23:30 plus 24 hours on the night
   the clocks spring forward stopped a day early. It now uses elapsed time,
-  exactly as the file does. An event past midnight continues onto the next day
+  exactly as the file does, for each occurrence of a repeating event. An event past midnight continues onto the next day
   in the view, as it does in your calendar app.
 - **A note moved into an excluded folder stayed in the calendar.**
 - **A one-note export replaced the vault calendar's status**, so a failed

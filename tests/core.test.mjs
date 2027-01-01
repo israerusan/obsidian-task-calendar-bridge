@@ -1264,15 +1264,27 @@ const ics = (tasks, overrides = {}) => generateIcsCalendar(tasks, { ...ICS_OPTIO
   assert.ok(!isOwnCalendar("my notes about calendars"), "not a calendar at all");
   assert.ok(!isOwnCalendar("DESCRIPTION:PRODID:-//Task Calendar Bridge//EN\r\n"), "the PRODID must be its own line");
 
-  // Which vault: two vaults sharing a publish folder must not swap each other's feed.
-  const opts = { calendarName: "T", productId: PRODUCT_ID, defaultDurationMinutes: 30, timeMode: "floating", timeZone: "", allDayReminderTime: "" };
-  const work = generateIcsCalendar([], { ...opts, vaultName: "Work" }).ics;
-  assert.ok(work.includes("X-TASK-CALENDAR-BRIDGE-VAULT:Work"), "the vault is named in the file");
-  assert.ok(isOwnCalendar(work, "Work"), "this vault's feed");
-  assert.ok(!isOwnCalendar(work, "Personal"), "another vault's feed");
-  assert.ok(isOwnCalendar(work), "still ours when the vault does not matter (the in-vault file)");
-  assert.ok(isOwnCalendar(ours, "Personal"), "a file from before the marker counts as this vault's");
-  assert.ok(isOwnCalendar(generateIcsCalendar([], { ...opts, vaultName: "My, vault; x" }).ics, "My, vault; x"), "a name with ICS specials round-trips");
+  // Which vault: two vaults sharing a publish folder must not swap each other's feed. By an id
+  // kept in data.json, not the vault name, which is each device's own folder name.
+  const opts = { calendarName: "T", productId: PRODUCT_ID, defaultDurationMinutes: 30, timeMode: "floating", timeZone: "", allDayReminderTime: "", vaultName: "Work" };
+  const work = generateIcsCalendar([], { ...opts, ownerId: "vwork1" }).ics;
+  assert.ok(work.includes("X-TASK-CALENDAR-BRIDGE-VAULT:vwork1"), "the owner is named in the file");
+  assert.ok(isOwnCalendar(work, "vwork1"), "this vault's feed");
+  assert.ok(!isOwnCalendar(work, "vhome2"), "another vault's feed");
+  assert.ok(isOwnCalendar(work), "still ours when the owner does not matter (the in-vault file)");
+  assert.ok(isOwnCalendar(ours, "vhome2"), "a file from before the marker counts as this vault's");
+  assert.ok(!generateIcsCalendar([], opts).ics.includes("X-TASK-CALENDAR-BRIDGE-VAULT"), "no owner, no marker");
+  for (const long of ["v-a-long-enough-owner-id-to-fold-its-marker-line-0123456789", "хранилище-задач-с-очень-длинным-идентификатором-📅"]) {
+    const ics = generateIcsCalendar([], { ...opts, ownerId: long }).ics;
+    assert.ok(/\r\n[ ]/.test(ics.split("X-TASK-CALENDAR-BRIDGE-VAULT")[1].split("END:VCALENDAR")[0]), "the marker really is folded");
+    assert.ok(isOwnCalendar(ics, long), `a folded marker is still this vault's: ${long}`);
+    assert.ok(!isOwnCalendar(ics, long.slice(0, -3)), "and still not a different vault's");
+  }
+
+  // The marker says who publishes, not what the calendar holds: two devices must agree it is current.
+  const { icsSignature } = core;
+  assert.equal(icsSignature(generateIcsCalendar([], { ...opts, ownerId: "va" }).ics), icsSignature(generateIcsCalendar([], { ...opts, ownerId: "vb-much-longer-id-that-folds-over-the-seventy-five-octet-line" }).ics));
+  assert.equal(icsSignature(work), icsSignature(generateIcsCalendar([], opts).ics));
 }
 
 fs.unlinkSync(outfile);

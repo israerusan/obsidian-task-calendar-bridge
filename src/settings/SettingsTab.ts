@@ -545,6 +545,10 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
         .addButton((button) =>
           button.setButtonText("Turn off publishing").onClick(async () => {
             this.plugin.settings.publishEnabled = false;
+            // The recorded "stopped" warning pointed at this button; with publishing off it is
+            // no longer true, and it stayed in the status block and diagnostics until the next export.
+            const last = this.plugin.settings.lastExport;
+            if (last?.publishError) this.plugin.settings.lastExport = { ...last, publishError: undefined };
             await this.plugin.saveSettings();
             this.display();
           })

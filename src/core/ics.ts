@@ -19,17 +19,19 @@ export const PRODUCT_ID = "-//Task Calendar Bridge//EN";
  * (another app's feed, an export the user kept) must never be replaced. An empty file, what a
  * crash mid-write leaves, is ours to repair.
  */
-export function isOwnCalendar(text: string, vaultName?: string): boolean {
+export function isOwnCalendar(text: string, ownerId?: string): boolean {
   const body = text.replace(/^\uFEFF/, "");
   if (body.trim() === "") return true;
-  const lines = body.split(/\r?\n/);
+  // Unfolded first (RFC 5545 §3.1): a long vault name folds its marker onto a continuation line,
+  // and a vault then refused its own published feed from the second export on.
+  const lines = body.replace(/\r?\n[ \t]/g, "").split(/\r?\n/);
   if (!lines.some((line) => line === `PRODID:${PRODUCT_ID}`)) return false;
-  if (vaultName === undefined) return true;
+  if (ownerId === undefined) return true;
   // Ours, but from which vault? Two vaults publishing to one folder with the default output path
   // target one file, and each export would silently swap the other vault's events out. A file
   // from before the marker existed (no line) is still taken as this vault's.
   const mark = lines.find((line) => line.startsWith(`${VAULT_MARK}:`));
-  return mark === undefined || mark === `${VAULT_MARK}:${escapeIcsText(vaultName)}`;
+  return mark === undefined || mark === `${VAULT_MARK}:${escapeIcsText(ownerId)}`;
 }
 
 /** The vault a calendar was generated from, so a shared publish folder can tell two vaults apart. */
@@ -44,7 +46,7 @@ export function generateIcsCalendar(tasks: CalendarTask[], options: IcsOptions, 
     "CALSCALE:GREGORIAN",
     `X-WR-CALNAME:${escapeIcsText(options.calendarName)}`,
   ];
-  if (options.vaultName) lines.push(`${VAULT_MARK}:${escapeIcsText(options.vaultName)}`);
+  if (options.ownerId) lines.push(`${VAULT_MARK}:${escapeIcsText(options.ownerId)}`);
   // No METHOD: it declares an iTIP scheduling message, which requires an
   // ORGANIZER this calendar has no business inventing (RFC 5545 §3.7.2).
   if (options.timeMode === "zoned" && options.timeZone) {

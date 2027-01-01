@@ -88,6 +88,8 @@ export interface CalendarOptions {
   allDayReminderTime: string;
   exportTags: boolean;
   linkToSource: boolean;
+  /** See IcsOptions.ownerId. */
+  ownerId?: string;
 }
 
 export interface BuildCalendarInput {
@@ -134,6 +136,7 @@ export function buildCalendar(input: BuildCalendarInput): BuiltCalendar {
       vaultName: input.vaultName,
       exportTags: input.options.exportTags,
       linkToSource: input.options.linkToSource,
+      ownerId: input.options.ownerId,
     },
     input.now
   );
@@ -160,6 +163,19 @@ export interface ReportInput {
 }
 
 /** Step two: what the user is shown, and what is persisted so it survives a restart. */
+/**
+ * Why the copy of `exportPath` must not be published, if it must not. The published name
+ * flattens the vault path ("Calendar/tasks.ics" → "Calendar-tasks.ics"), so the two outputs can
+ * land on one file. Changing the mapping would move every subscriber's URL, so the ONE-NOTE copy
+ * is refused; the whole-vault feed, the one people subscribe to, keeps publishing.
+ */
+export function publishCollision(exportPath: string, vaultOutputPath: string, currentNoteOutputPath: string): string | undefined {
+  if (!isSameFile(exportPath, currentNoteOutputPath) || isSameFile(exportPath, vaultOutputPath)) return undefined;
+  const published = (path: string): string => path.replace(/\/+/g, "-").normalize("NFC").toLowerCase();
+  if (published(currentNoteOutputPath) !== published(vaultOutputPath)) return undefined;
+  return `${currentNoteOutputPath} would publish to the same file as the whole-vault calendar ${vaultOutputPath}, so this note's copy was not published. Rename the current-note output path in Task Calendar Bridge's settings.`;
+}
+
 /** What an export does about the published copy, decided without touching a file. */
 export type PublishStep =
   /** Pro lapsed with publishing on: nothing is published, and the record says so. */
