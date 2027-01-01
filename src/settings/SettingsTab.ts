@@ -119,7 +119,18 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     // draw makes new inputs, so the mark goes with them.
     this.containerEl.addEventListener("input", (event) => {
       const target = event.target;
-      if (target instanceof Node && target.instanceOf(HTMLElement)) target.dataset.tcbEdited = "";
+      if (!(target instanceof Node) || !target.instanceOf(HTMLElement)) return;
+      target.dataset.tcbEdited = "";
+      // A rejected value carried over an adoption, now edited into one its field accepted (no
+      // error after its handler ran): no longer a draft, or the next adoption would carry the
+      // old text over the setting in use. Blur-committed fields mark themselves.
+      if (target.dataset.tcbCarried !== undefined && target.dataset.tcbBlurCommit === undefined) {
+        const item = target.closest(".setting-item");
+        if (!item?.querySelector(".task-calendar-bridge-error")) {
+          delete target.dataset.tcbCarried;
+          delete target.dataset.tcbUncommitted;
+        }
+      }
     });
     // Left, the edit is done: fields that apply as you type have applied it, and a later
     // adoption must show the adopted value, not this one (a rejected or uncommitted value is
@@ -218,6 +229,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
       if (!input?.instanceOf(HTMLInputElement)) continue;
       input.value = value;
       input.dataset.tcbEdited = "";
+      input.dataset.tcbCarried = "";
       // A rejected value keeps its error, and stays not applied. Its field's handler is not run
       // to show it again: against the adopted settings it may now pass, and it would be saved
       // with no action from the user. The copy goes at the next edit, or when a blur-committed
@@ -774,6 +786,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
           options.apply(result.value);
           void this.plugin.saveSettings();
         };
+        text.inputEl.dataset.tcbBlurCommit = "";
         text.inputEl.addEventListener("input", () => markUncommitted(text.inputEl, text.getValue() !== drawn));
         text.inputEl.addEventListener("blur", commit);
         text.inputEl.addEventListener("keydown", (event: KeyboardEvent) => {

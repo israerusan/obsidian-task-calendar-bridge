@@ -1054,7 +1054,13 @@ export default class TaskCalendarBridgePlugin extends Plugin {
    * that stays unreadable is left to the next change Obsidian reports.
    */
   private retryExternalOnce(): void {
-    if (this.unloaded || this.externalRetry || this.externalRetried) return;
+    if (this.unloaded) return;
+    // A later notification that also failed moves the pending retry to a second after it, so
+    // the look comes after the latest incomplete write, not the first.
+    if (this.externalRetry) {
+      window.clearTimeout(this.externalRetry);
+      this.externalRetry = 0;
+    } else if (this.externalRetried) return;
     this.externalRetried = true;
     this.externalRetry = window.setTimeout(() => {
       this.externalRetry = 0;
