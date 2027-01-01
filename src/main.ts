@@ -626,6 +626,9 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       } else if (generation !== this.settingsGeneration()) {
         // The settings changed while the file was written (publishing turned on, a folder
         // excluded): this calendar is not published under them; the export runs again below.
+        // The recorded publish state is kept meanwhile: cleared, a failure read as published.
+        publishError = this.settings.lastExport?.publishError;
+        carried = publishError !== undefined;
       } else {
         // Tracked separately from the vault write. Deriving "does the published
         // copy need updating?" from "did the vault file change?" would skip the
@@ -633,7 +636,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
         // have not changed since the previous export.
         this.publishingFor = generation;
         try {
-          publishedTo = await this.publishCalendarCopy(check.path, built.ics, built.signature);
+          publishedTo = await this.publishCalendarCopy(check.path, built.ics, built.signature, rights, this.settings.publishPath);
         } catch (error) {
           publishError = describeError(error);
         } finally {
@@ -840,8 +843,15 @@ export default class TaskCalendarBridgePlugin extends Plugin {
    * exports run on their own; otherwise say so (when the export was asked for).
    */
   private settingsKeptChanging(scope: string, showNotice: boolean): void {
-    if (scope !== "current note" && this.entitlements().autoExport) this.exportLane.schedule();
-    else if (showNotice) new Notice("Settings changed while exporting, so nothing was written. Run the export again.", 8000);
+    const again = scope !== "current note" && this.entitlements().autoExport;
+    if (again) this.exportLane.schedule();
+    if (!showNotice) return;
+    new Notice(
+      again
+        ? "Settings changed while exporting, so nothing was written yet. It runs again in a moment."
+        : "Settings changed while exporting, so nothing was written. Run the export again.",
+      8000
+    );
   }
 
   /** Changes when any setting does, in this session or adopted from another device. */
@@ -907,9 +917,20 @@ export default class TaskCalendarBridgePlugin extends Plugin {
    * Flattened from the whole vault path, not just the basename: two scopes ending in the same
    * file name would otherwise publish over each other.
    */
-  private async publishCalendarCopy(vaultPath: string, ics: string, signature: string): Promise<string | undefined> {
+  /**
+   * `rights` and `folder` as of the settings the calendar was built from (runExportSteps takes
+   * them with the build), never re-read here: a calendar built under one set of settings and
+   * published under another put excluded tasks in the feed.
+   */
+  private async publishCalendarCopy(
+    vaultPath: string,
+    ics: string,
+    signature: string,
+    rights: Entitlements,
+    folder: string
+  ): Promise<string | undefined> {
     if (this.unloaded) return undefined;
-    if (!this.entitlements().publish) return undefined;
+    if (!rights.publish) return undefined;
     // The publish toggle lives in data.json, which syncs: switched on at a desktop, it arrives on
     // a phone that has no filesystem to publish to — and whose settings tab cannot switch it off.
     // Publishing there is the desktop's job, so this device simply does not, rather than
@@ -918,7 +939,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     if (!isPublishSupported()) return undefined;
     const collision = publishCollision(vaultPath, this.settings.vaultOutputPath, this.settings.currentNoteOutputPath);
     if (collision) throw new Error(collision);
-    return this.writer.publish({ folder: this.settings.publishPath, fileName: vaultPath.replace(/\//g, "-") }, ics, signature);
+    return this.writer.publish({ folder, fileName: vaultPath.replace(/\//g, "-") }, ics, signature);
   }
 
   private shouldIncludeFile(path: string): boolean {
@@ -1049,7 +1070,6 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       openImportGuide: () => this.openImportGuide(),
       createSampleTaskNote: () => this.createSampleTaskNote(),
       openSettings: () => this.openSettings(),
-      saveSettings: () => this.saveSettings(),
       saveViewSettings: () => this.saveViewSettings(),
       openTask: (item, newLeaf) => this.openTask(item, newLeaf),
       explainTask: (item) => void this.explainItem(item),

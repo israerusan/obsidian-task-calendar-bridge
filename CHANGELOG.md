@@ -43,7 +43,11 @@ so nothing is duplicated in a calendar you have already imported.
   on repeating tasks, or excluding a folder and turning publishing on, during a
   long whole-vault export built the file from a mix of old and new settings
   (and could publish tasks from the folder you had just excluded). The export
-  now notices the change and reads the vault again.
+  now notices the change and reads the vault again; a change that lands while
+  the file is being written or published runs the export once more. If the
+  settings keep changing through three reads, nothing is written and the
+  previous calendar stays, with a notice (and, with auto-export on, another
+  try a moment later).
 - **The settings tab rebuilt itself after every change**, dropping keyboard
   focus: Obsidian counted each of the plugin's own saves as a change from
   elsewhere. It now redraws only for a real one. A setting changed on another

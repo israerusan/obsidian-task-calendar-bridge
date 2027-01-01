@@ -219,9 +219,11 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
   }
 
   /**
-   * Redraws the tab, keeping what the user is in the middle of (see refreshAfterAdoption): for
-   * an adoption, and for the tab's own redraws (a dropdown that adds or removes a field, a
-   * Clear button), which dropped a rejected path the user was still correcting.
+   * Redraws the tab, keeping what the user is in the middle of (see refreshAfterAdoption), and
+   * not at all once it has closed (drawing a closed tab set `openedAt` for no visit). Every
+   * redraw from inside the tab comes here: an adoption, a dropdown that adds or removes a field,
+   * a Clear button, the licence; a plain display() dropped a rejected path the user was still
+   * correcting. display() itself is for Obsidian's own draws.
    */
   private redrawKeeping(): void {
     const el = this.containerEl;
@@ -384,7 +386,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
               this.plugin.settings.licenseKey = "";
               this.licenseMessage = "";
               await this.plugin.refreshLicense();
-              this.redrawIfShown();
+              this.redrawKeeping();
             })();
           })
         );
@@ -399,15 +401,6 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     if (this.licenseMessage) {
       showFieldError(status, this.licenseMessage);
     }
-  }
-
-  /**
-   * A redraw, unless the tab has closed (drawing a closed tab set `openedAt` for no visit),
-   * keeping what the user is in the middle of (see redrawKeeping). Every redraw from inside the
-   * tab goes through here or redrawKeeping; display() itself is for Obsidian's own draws.
-   */
-  private redrawIfShown(): void {
-    this.redrawKeeping();
   }
 
   /**
@@ -461,7 +454,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
       this.licenseMessage = this.plugin.settings.licenseKey
         ? 'Your license is unchanged. Use "Remove license" if you really want to deactivate Pro here.'
         : "Paste your license key first, then choose Activate.";
-      this.redrawIfShown();
+      this.redrawKeeping();
       return;
     }
 
@@ -473,7 +466,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
       this.licenseError = result.error ?? "";
       this.rejectionTold = false;
       this.licenseMessage = `${result.error ?? "That key could not be verified."} Your existing license is unchanged — the key you pasted is still in the field above, so you can check it for a missing character or a line break.`;
-      this.redrawIfShown();
+      this.redrawKeeping();
       return;
     }
 
@@ -486,7 +479,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     // Drawn with this key now: not a draft to carry over the redraw.
     this.licenseDrawn = key;
     this.licenseDraft = key;
-    this.redrawIfShown();
+    this.redrawKeeping();
 
     // The two features Pro is sold on — auto-export and publishing — default to
     // off and stayed off after purchase, with nothing on screen saying so. A

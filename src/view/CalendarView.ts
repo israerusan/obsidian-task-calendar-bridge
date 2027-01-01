@@ -43,7 +43,6 @@ export interface CalendarViewHost {
   openImportGuide(): void;
   createSampleTaskNote(): Promise<void>;
   openSettings(): void;
-  saveSettings(): Promise<void>;
   /** Saves a setting only the view reads, without rebuilding the preview. */
   saveViewSettings(): Promise<void>;
   openTask(item: PreviewItem, newLeaf: boolean | "tab" | "split" | "window"): Promise<void>;
