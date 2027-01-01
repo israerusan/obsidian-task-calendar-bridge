@@ -1037,7 +1037,10 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       new Notice(`The last calendar export failed: ${this.lastFailure}`, 10000);
       return;
     }
-    const report = (vaultOnly ? null : this.lastReport) ?? this.reportFromSettings();
+    const shown = (vaultOnly ? null : this.lastReport) ?? this.reportFromSettings();
+    // A publish warning only while publishing is on, as the view's pill and the settings block
+    // show it: after "Turn off publishing" the report still said to use that button.
+    const report = shown && !this.settings.publishEnabled ? { ...shown, publishError: undefined } : shown;
     if (!report) {
       // A failed export has no report, but the failure is exactly what the user came to see.
       const failed = this.settings.lastExport?.error;
