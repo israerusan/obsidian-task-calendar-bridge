@@ -229,13 +229,15 @@ export class SettingsStore {
   }
 
   /** Pushes a pending write through — the settings tab closing must not lose a typed value. */
-  async flush(): Promise<void> {
+  /** Writes what is pending, if anything; true when it wrote. */
+  async flush(): Promise<boolean> {
     // Nothing scheduled and nothing changed since the file was last read or written: closing
     // the settings tab wrote data.json anyway, and every synced device then re-read it.
     const pending = this.lane.isScheduled;
     this.lane.cancel();
-    if (!pending && JSON.stringify(snapshot(this.settings)) === JSON.stringify(this.base)) return;
+    if (!pending && JSON.stringify(snapshot(this.settings)) === JSON.stringify(this.base)) return false;
     await this.save();
+    return true;
   }
 
   /** The write itself. The lane owns the ordering. */

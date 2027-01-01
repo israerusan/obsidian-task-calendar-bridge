@@ -68,6 +68,8 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
     this.pendingCommits = [];
+    // The first draw since the tab opened (redraws while open keep it).
+    this.openedAt ??= this.plugin.settingsGeneration();
     this.licenseDraft = this.licenseRejected || this.plugin.settings.licenseKey;
     this.licenseDrawn = this.licenseDraft;
 
@@ -92,6 +94,36 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     // Intentionally empty; see above.
   }
 
+  /**
+   * Another device's settings were adopted: redraw now, or, while focus is inside the tab (a
+   * field being typed in), as soon as it leaves. Its blur commits the field first.
+   */
+  refreshAfterAdoption(): void {
+    const el = this.containerEl;
+    if (!el.isConnected) return;
+    const doc = el.ownerDocument;
+    if (!el.contains(doc.activeElement)) {
+      this.display();
+      return;
+    }
+    if (this.redrawArmed) return;
+    this.redrawArmed = true;
+    const onFocusOut = (): void => {
+      // After the blur commit and the focus move have both happened.
+      doc.defaultView?.setTimeout(() => {
+        if (el.contains(doc.activeElement)) return;
+        el.removeEventListener("focusout", onFocusOut);
+        this.redrawArmed = false;
+        if (el.isConnected) this.display();
+      }, 0);
+    };
+    el.addEventListener("focusout", onFocusOut);
+  }
+
+  private redrawArmed = false;
+  /** The settings write generation when the tab opened; see flushSettings. */
+  private openedAt: number | undefined = undefined;
+
   hide(): void {
     // A stale "that key could not be verified" reappearing days later, on a tab
     // the user opened for something else, reads like a fresh failure.
@@ -102,7 +134,8 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     // how someone finishes typing in one.
     for (const commit of this.pendingCommits) commit();
     this.pendingCommits = [];
-    void this.plugin.flushSettings();
+    void this.plugin.flushSettings(this.openedAt);
+    this.openedAt = undefined;
   }
 
   /**
@@ -135,7 +168,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
           .onChange((value) => {
             this.licenseDraft = value;
           });
-        text.inputEl.addEventListener("blur", () => void this.activate());
+        text.inputEl.addEventListener("blur", () => void this.activate(true));
         text.inputEl.addEventListener("keydown", (event: KeyboardEvent) => {
           if (event.key === "Enter") void this.activate();
         });
@@ -172,13 +205,14 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     }
   }
 
-  private async activate(): Promise<void> {
+  /** `fromBlur`: focus merely moved; a click on Activate or Enter is a deliberate request. */
+  private async activate(fromBlur = false): Promise<void> {
     const key = this.licenseDraft.trim();
     // Blur fires on any focus change, including clicking another setting, so an
     // unchanged field must do nothing at all — not re-render and steal focus. "Unchanged" is
     // against what the field was drawn with: a key adopted from another device since then must
     // not be replaced by the old one still sitting in the field.
-    if (key === this.licenseDrawn.trim() && !this.licenseRejected) return;
+    if (fromBlur && key === this.licenseDrawn.trim() && !this.licenseRejected) return;
     if (key === this.plugin.settings.licenseKey && !this.licenseRejected) return;
 
     if (!key) {

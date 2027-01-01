@@ -1142,6 +1142,29 @@ const settings = (over = {}) => ({
     fail = false;
   }
 
+  // flush() writes only when something is pending: nothing changed is a no-op; an edit whose
+  // write failed is still written.
+  {
+    const lane = new TaskLane({ timer: noTimer, delayMs: 0, run: async () => {} });
+    let fail = false;
+    const saves = [];
+    const store = new SettingsStore(
+      { load: async () => ({ calendarName: "A" }), save: async (s) => { if (fail) throw new Error("EBUSY"); saves.push(s.calendarName); }, path: () => "p", exists: async () => true },
+      lane,
+      () => true
+    );
+    await store.load();
+    assert.equal(await store.flush(), false, "untouched: nothing written");
+    assert.equal(saves.length, 0);
+    store.settings.calendarName = "B";
+    fail = true;
+    await store.save().catch(() => {});
+    fail = false;
+    assert.equal(await store.flush(), true, "the failed write is retried on flush");
+    assert.deepEqual(saves, ["B"]);
+    assert.equal(await store.flush(), false, "and then nothing is pending");
+  }
+
   // A restored 1.0.x file is migrated on adoption exactly as at startup.
   {
     const lane = new TaskLane({ timer: noTimer, delayMs: 0, run: async () => {} });

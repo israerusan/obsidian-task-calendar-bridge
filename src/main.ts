@@ -738,9 +738,24 @@ export default class TaskCalendarBridgePlugin extends Plugin {
    * just changed — the time mode, the calendar name — rather than waiting for the next note edit,
    * which is what "auto" promises. Not on every save: exports save settings themselves.
    */
-  async flushSettings(): Promise<void> {
-    await this.persist(() => this.store.flush());
-    if (this.entitlements().autoExport) this.exportLane.schedule();
+  /**
+   * The settings tab closed. Writes what is pending, then auto-exports, but only if a setting was
+   * saved while the tab was open (`since` is the write generation when it opened) or this flush
+   * wrote: an untouched look at the tab otherwise walked the vault and re-stamped the export
+   * record, writing data.json and pinging every synced device.
+   */
+  async flushSettings(since?: number): Promise<void> {
+    let wrote = false;
+    await this.persist(async () => {
+      wrote = await this.store.flush();
+    });
+    const changed = wrote || since === undefined || this.store.generation !== since;
+    if (changed && this.entitlements().autoExport) this.exportLane.schedule();
+  }
+
+  /** The settings write generation; see flushSettings. */
+  settingsGeneration(): number {
+    return this.store.generation;
   }
 
   /** What this licence allows, derived in one place rather than at 22 call sites. */
@@ -975,8 +990,10 @@ export default class TaskCalendarBridgePlugin extends Plugin {
    * writing its record. See SettingsStore.adoptExternal for why it matters. A change that lands
    * while a write of ours is in flight is not dropped: it is re-read once our writes settle.
    */
-  async onExternalSettingsChange(): Promise<void> {
+  async onExternalSettingsChange(fromRetry = false): Promise<void> {
     if (this.unloaded) return;
+    // Each change Obsidian reports gets its own retry; only the retry's own read may not re-arm.
+    if (!fromRetry) this.externalRetried = false;
     if (this.store.writingNow) {
       this.externalRecheck = true;
       return;
@@ -1016,8 +1033,10 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     this.renderStatusBar();
     // Not while the user is typing in it: the redraw drops an uncommitted field and the licence
     // draft. The values shown catch up the next time the tab is opened.
-    const tab = this.settingTab?.containerEl;
-    if (tab?.isConnected && !tab.contains(tab.ownerDocument.activeElement)) this.settingTab?.display();
+    // Not while the user is in it: the redraw drops an uncommitted field and the licence draft.
+    // It redraws as soon as focus leaves the tab instead, so no control keeps showing the old
+    // value (an "on" toggle for a setting another device turned off).
+    this.settingTab?.refreshAfterAdoption();
     if (wasUnreadable) {
       this.unreadableNotice?.hide();
       this.unreadableNotice = null;
@@ -1037,7 +1056,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     this.externalRetried = true;
     this.externalRetry = window.setTimeout(() => {
       this.externalRetry = 0;
-      void this.onExternalSettingsChange();
+      void this.onExternalSettingsChange(true);
     }, 1000);
   }
 
