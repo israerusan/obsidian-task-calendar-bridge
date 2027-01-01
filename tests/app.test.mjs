@@ -360,6 +360,17 @@ const settings = (over = {}) => ({
     assert.equal(vault.log.writes.length, 0, "the file that is no longer the target is left alone");
   }
 
+  // "Already current" is re-checked against the target too: the read that confirmed it is an await.
+  {
+    const vault = makeVault();
+    const writer = new CalendarWriter(vault.port, makeExternal().port, alive, owned());
+    await writer.writeToVault("Calendar/tasks.ics", ICS_A, ICS_A);
+    let target = true;
+    const result = writer.writeToVault("Calendar/tasks.ics", ICS_A, ICS_A, () => target);
+    target = false; // moved while the current-content check ran
+    assert.deepEqual(await result, { wrote: false, moved: true }, "an unchanged file at a path that moved is reported as moved");
+  }
+
   // Once ours is no proof of ours now: a path we wrote to, since replaced by another app's
   // calendar, is refused like any other foreign file.
   {

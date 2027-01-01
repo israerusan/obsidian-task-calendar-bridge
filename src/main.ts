@@ -608,12 +608,21 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       // Written only while the output path is still the one checked: moved meanwhile (the one-note
       // path changed, the vault calendar moved onto the old one), the write is skipped and the
       // export is stale, so it runs again (or says so) for the new path.
-      const written = await this.writer.writeToVault(check.path, built.ics, built.signature, () => pathOf() === rawPath);
+      // …and while it is not the other calendar's either: a synced change can move the vault
+      // calendar onto the path a one-note export is writing (or the reverse).
+      const otherPath = () => (scope === "current note" ? this.settings.vaultOutputPath : this.settings.currentNoteOutputPath);
+      const written = await this.writer.writeToVault(
+        check.path,
+        built.ics,
+        built.signature,
+        () => pathOf() === rawPath && !isSameFile(otherPath(), check.path)
+      );
       if (this.unloaded) return;
       if (written.moved) {
         // Nothing written, so nothing to report or record: the export runs again (or says so)
         // for the new path.
-        this.followUp(scope, showNotice, true, false);
+        // A retry that did not write keeps what the run before it did (earlierWritten).
+        this.followUp(scope, showNotice, true, earlierWritten);
         return;
       }
 
@@ -703,7 +712,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       await this.fail(scope, rawPath, describeError(error));
       // Failed under settings that have since changed (a path fixed while the write to the old
       // one failed): the new settings get their own export.
-      this.followUp(scope, showNotice, generation !== "" && generation !== this.settingsGeneration(scope), false);
+      this.followUp(scope, showNotice, generation !== "" && generation !== this.settingsGeneration(scope), earlierWritten);
       return;
     }
     this.followUp(scope, showNotice, stale, true);

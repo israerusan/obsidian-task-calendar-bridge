@@ -75,11 +75,12 @@ export class CalendarWriter {
     // client rewrote, another device exported over, or someone edited by hand is not current,
     // and skipping the write left the calendar view saying "out of date" with no way to fix it.
     if (await this.isCurrent(this.lastWritten.get(target), signature, () => this.holds(target, signature))) {
-      return { wrote: false };
+      // "Already current" only if the path is still this calendar's: the read is an await too.
+      return alive() ? { wrote: false } : skipped();
     }
     if (!alive()) return skipped();
 
-    await this.ensureParentFolder(target);
+    await this.ensureParentFolder(target, alive);
     if (!alive()) return skipped();
     await this.vault.write(target, ics);
     this.lastWritten.set(target, signature);
@@ -162,7 +163,7 @@ export class CalendarWriter {
     throw new Error(`${path} already exists and was not created by this plugin. Choose another output path.`);
   }
 
-  private async ensureParentFolder(path: string): Promise<void> {
+  private async ensureParentFolder(path: string, alive: () => boolean = () => this.lifecycle.alive()): Promise<void> {
     const parts = path.split("/");
     parts.pop();
     if (parts.length === 0) return;
@@ -171,8 +172,9 @@ export class CalendarWriter {
     for (const part of parts) {
       current = current ? `${current}/${part}` : part;
       const exists = await this.vault.exists(current);
-      // Each level is its own await: a plugin disabled mid-way must not go on creating folders.
-      if (!this.lifecycle.alive()) return;
+      // Each level is its own await: a plugin disabled mid-way, or a path that stopped being the
+      // target, must not go on creating folders.
+      if (!alive()) return;
       if (!exists) await this.vault.mkdir(current);
     }
   }
