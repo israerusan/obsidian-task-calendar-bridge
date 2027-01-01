@@ -66,6 +66,8 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   private settingTab: TaskCalendarBridgeSettingTab | null = null;
   /** An outside change arrived while a write of ours was in flight; re-read when it settles. */
   private externalRecheck = false;
+  /** Bumped per external read; only the latest read's result may be adopted. */
+  private externalSeq = 0;
   private notes!: ParseIndex;
   /** Owns both destinations, and the one rule they share. */
   private writer!: CalendarWriter;
@@ -600,8 +602,9 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     if (scope === "current note") return; // nothing persisted to save
 
     // Outside the try on purpose: the calendar is already written, so a data.json failure must
-    // not be reported as a failed export. saveSettings reports its own failures and never throws.
-    await this.saveSettings();
+    // not be reported as a failed export. Saved without rebuilding the preview: the export record
+    // is not an input to it, and a rebuild walked every note a second time after each export.
+    await this.saveViewSettings();
   }
 
   private async fail(scope: string, path: string, message: string): Promise<void> {
@@ -623,8 +626,8 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     // Always surfaced, even for auto-export: a silent failure loop leaves the
     // calendar stale with nothing anywhere to explain it.
     new Notice(`Task Calendar Bridge: ${message}`, 10000);
-    // Never throws: a save failure reports itself (persist).
-    await this.saveSettings();
+    // Never throws: a save failure reports itself (persist). The record changes no preview input.
+    await this.saveViewSettings();
   }
 
   /** The index works in paths; Obsidian's cachedRead wants the file object. */
@@ -685,8 +688,8 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   }
 
   /**
-   * For settings only the view reads (week numbers, week start, showing capped tasks): saved, but
-   * the preview is not rebuilt, since none of them can change a byte of the calendar. A rebuild
+   * For settings only the view reads (week numbers, week start, showing capped tasks) and the
+   * export record: saved, but the preview is not rebuilt, since none of them can change a byte of the calendar. A rebuild
    * is a walk over every note plus a full calendar build, on every toggle.
    */
   async saveViewSettings(): Promise<void> {
@@ -951,13 +954,16 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       return;
     }
     const generation = this.store.generation;
+    // Two notifications close together: the later read is the newer file, and the earlier one
+    // finishing last must not put the older settings back.
+    const seq = ++this.externalSeq;
     let raw: string;
     try {
       raw = await this.app.vault.adapter.read(this.dataPath());
     } catch {
       return; // mid-sync or gone: keep what is in memory
     }
-    if (this.unloaded) return;
+    if (this.unloaded || seq !== this.externalSeq) return;
     const wasUnreadable = this.store.unreadable;
     const outcome = this.store.adoptExternal(raw, generation);
     if (outcome === "later") {
