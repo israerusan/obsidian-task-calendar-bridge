@@ -1,4 +1,5 @@
 import { Platform } from "obsidian";
+import { isOwnCalendar } from "./core";
 
 /**
  * Optional Pro capability: write a second copy of the calendar to a folder
@@ -76,11 +77,25 @@ export async function publishCalendar(folder: string, fileName: string, contents
       await removeQuietly(fs, tempPath);
       return undefined;
     }
+    // Only ever replace a calendar this plugin wrote. The folder a user points at may already
+    // hold a file of that name (another app's feed, an export they kept); renaming over it
+    // would destroy it with no undo. A missing file is fine; one that can't be read is refused.
+    const existing = await readExisting(fs, fullPath);
+    if (existing === UNREADABLE || (existing !== undefined && !isOwnCalendar(existing))) {
+      throw new OwnershipError(
+        `${fileName} in ${normalized} was not written by Task Calendar Bridge, so it was left alone. Choose another publish folder, or move that file away.`
+      );
+    }
+    if (!alive()) {
+      await removeQuietly(fs, tempPath);
+      return undefined;
+    }
     await fs.promises.rename(tempPath, fullPath);
   } catch (error) {
     // Best-effort: a leftover temp file next to the calendar is confusing, and
     // on Windows it also blocks the next rename.
     await removeQuietly(fs, tempPath);
+    if (error instanceof OwnershipError) throw error;
     throw new Error(`Could not write to ${normalized}: ${describe(error)}`);
   }
 
@@ -98,6 +113,20 @@ export async function readPublishedFile(fullPath: string): Promise<string | unde
     return await fs.promises.readFile(fullPath, "utf8");
   } catch {
     return undefined;
+  }
+}
+
+/** A publish refused because the target is someone else's file; its message is for a Notice. */
+class OwnershipError extends Error {}
+
+const UNREADABLE = Symbol("unreadable");
+
+/** The file's text, undefined when there is none, UNREADABLE when it exists but can't be read. */
+async function readExisting(fs: NodeFs, path: string): Promise<string | undefined | typeof UNREADABLE> {
+  try {
+    return await fs.promises.readFile(path, "utf8");
+  } catch (error) {
+    return (error as { code?: unknown }).code === "ENOENT" ? undefined : UNREADABLE;
   }
 }
 

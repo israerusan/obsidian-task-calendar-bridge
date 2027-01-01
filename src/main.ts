@@ -89,7 +89,9 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     this.store = new SettingsStore(
       {
         load: () => this.loadData(),
-        save: (settings) => this.saveData(settings),
+        // Written directly: saveData swallows every write error (Vault.writeJson's empty catch), so
+        // a read-only vault or a full disk reached no one and every onError above was dead code.
+        save: (settings) => this.app.vault.adapter.write(this.dataPath(), JSON.stringify(settings, null, 2)),
         path: () => this.dataPath(),
         exists: (path) => this.app.vault.adapter.exists(path),
       },
@@ -222,7 +224,11 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     this.registerEvent(this.app.vault.on("delete", (file) => this.onVaultChange(file.path, true)));
     this.registerEvent(
       this.app.vault.on("rename", (file, oldPath) => {
-        this.notes.forget(oldPath);
+        // Both ends count: a note moved INTO an excluded folder leaves the export, and its
+        // old, included path is the only one that says so. (Obsidian also reports each file
+        // of a renamed folder, so descendants arrive here one by one.) Scheduling twice is
+        // free: the lane and the preview coalesce.
+        this.onVaultChange(oldPath, true);
         this.onVaultChange(file.path, true);
       })
     );
@@ -255,6 +261,8 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     // A calendar view left open overnight must move "today" with the clock.
     this.registerInterval(
       window.setInterval(() => {
+        // The status bar's "5 min ago" has to age too, or "just now" stayed "just now" for days.
+        this.renderStatusBar();
         const today = localToday();
         if (today === this.viewDay) return;
         this.viewDay = today;
@@ -430,7 +438,15 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       // The filter captured when the walk began, not re-read per note: changing the folders
       // mid-walk otherwise admits early notes under one filter and later notes under the other.
       if (!shouldIncludeNote(file.path, filter)) continue;
-      const result = await this.notes.parse({ path: file.path, mtime: file.stat.mtime }, options);
+      let result;
+      try {
+        result = await this.notes.parse({ path: file.path, mtime: file.stat.mtime }, options);
+      } catch (error) {
+        // A note deleted (by the user, Sync, a cloud client) after the walk listed it has no
+        // tasks any more; it must not fail the whole export. Anything else still does.
+        if (!(this.app.vault.getAbstractFileByPath(file.path) instanceof TFile)) continue;
+        throw error;
+      }
       tasks.push(...result.tasks);
       skipped.push(...result.skipped);
     }
@@ -504,6 +520,9 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       // calendar was in fact correct on disk.
       let publishedTo: string | undefined;
       let publishError: string | undefined;
+      // A failure carried from the desktop (see below) is kept in the record, not announced
+      // by every export on this device as if it had just failed here.
+      let carried = false;
       const inert = this.describeInertPublish();
       if (inert) {
         publishError = inert;
@@ -515,7 +534,10 @@ export default class TaskCalendarBridgePlugin extends Plugin {
         const previous = this.settings.lastExport;
         // isSameFile, not ===: the vault folds case and Unicode form, so `calendar/tasks.ics` typed on
         // the phone is the desktop's `Calendar/tasks.ics`, and its failure must survive.
-        if (previous && !previous.error && isSameFile(previous.path, check.path)) publishError = previous.publishError;
+        if (previous && !previous.error && isSameFile(previous.path, check.path)) {
+          publishError = previous.publishError;
+          carried = publishError !== undefined;
+        }
       } else {
         // Tracked separately from the vault write. Deriving "does the published
         // copy need updating?" from "did the vault file change?" would skip the
@@ -541,13 +563,17 @@ export default class TaskCalendarBridgePlugin extends Plugin {
         publishError,
       });
       this.lastReport = report;
-      this.settings.lastExport = lastExport;
+      // The persisted record (status bar, settings tab, the view's pill, the phone's publish
+      // carry) is the VAULT calendar's. A one-note export replaced it, so a vault export that
+      // had failed, or a feed that wasn't publishing, read as fine everywhere.
+      const vaultRecord = scope !== "current note";
+      if (vaultRecord) this.settings.lastExport = lastExport;
       this.renderStatusBar();
 
       if (showNotice) {
         // The formatter reports whether it spent the once-per-session upsell,
         // rather than reaching back into the plugin to set a flag.
-        const summary = summariseExport(report, this.capNoticeShown);
+        const summary = summariseExport(carried ? { ...report, publishError: undefined } : report, this.capNoticeShown);
         this.capNoticeShown = summary.capNoticeShown;
         new Notice(summary.message, 8000);
       }
@@ -555,6 +581,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       await this.fail(scope, rawPath, describeError(error));
       return;
     }
+    if (scope === "current note") return; // nothing persisted to save
 
     // Outside the try on purpose. The calendar file has already been written and
     // published correctly by this point, so a data.json write failure — a vault
@@ -573,6 +600,11 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     // Drop the stale report: showing the last *successful* run right after a
     // failure is worse than showing nothing.
     this.lastReport = null;
+    // A one-note export's failure is told (below) but never replaces the vault calendar's record.
+    if (scope === "current note") {
+      new Notice(`Task Calendar Bridge: ${message}`, 10000);
+      return;
+    }
     this.settings.lastExport = { at: new Date().toISOString(), scope, path, eventCount: 0, skippedCount: 0, error: message };
     this.renderStatusBar();
     // 1.0.x launched every export with `void` and swallowed the rejection, so a
@@ -616,6 +648,16 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     // Most settings change what the calendar view shows: the time mode, the folder filters,
     // a Pro toggle that turns repeats on, the licence itself.
     this.invalidatePreview();
+  }
+
+  /**
+   * For settings only the view reads (week numbers, week start, showing capped tasks): saved, but
+   * the preview is not rebuilt, since none of them can change a byte of the calendar. A rebuild
+   * is a walk over every note plus a full calendar build, on every toggle.
+   */
+  async saveViewSettings(): Promise<void> {
+    await this.store.save();
+    this.refreshCalendarViews();
   }
 
   saveSettingsSoon(): void {
@@ -698,6 +740,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     // a phone that has no filesystem to publish to — and whose settings tab cannot switch it off.
     // Publishing there is the desktop's job, so this device simply does not, rather than
     // reporting a "publishing failed" on every single export.
+    // (runExportSteps already branches on this; kept so the method is safe on its own.)
     if (!isPublishSupported()) return undefined;
     return this.writer.publish({ folder: this.settings.publishPath, fileName: vaultPath.replace(/\//g, "-") }, ics, signature);
   }
@@ -749,7 +792,9 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     // tasks were skipped is the worst possible moment to lose the report.
     const report = this.lastReport ?? this.reportFromSettings();
     if (!report) {
-      new Notice("Run an export first, then the report will show what was included and skipped.");
+      // A failed export has no report, but the failure is exactly what the user came to see.
+      const failed = this.settings.lastExport?.error;
+      new Notice(failed ? `The last calendar export failed: ${failed}` : "Run an export first, then the report will show what was included and skipped.", failed ? 10000 : undefined);
       return;
     }
     new ExportReportModal(this.app, report).open();
@@ -775,12 +820,8 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   }
 
   /**
-   * Copies the path of the calendar that was actually written.
-   *
-   * It always copied the whole-vault path, but the ribbon icon — the most
-   * discoverable entry point there is — writes the *current-note* file, so a
-   * user who had only ever clicked the ribbon was handed a path to a file that
-   * did not exist and pasted it into their calendar app.
+   * Copies the path of the whole-vault calendar, the one to subscribe to: the last one written
+   * when it succeeded (lastExport only ever records vault exports), else the configured path.
    */
   private async copyOutputPath(): Promise<void> {
     const last = this.settings.lastExport;
@@ -822,6 +863,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       createSampleTaskNote: () => this.createSampleTaskNote(),
       openSettings: () => this.openSettings(),
       saveSettings: () => this.saveSettings(),
+      saveViewSettings: () => this.saveViewSettings(),
       openTask: (item, newLeaf) => this.openTask(item, newLeaf),
       explainTask: (item) => void this.explainItem(item),
       purchaseUrl: PURCHASE_URL,
@@ -928,6 +970,9 @@ export default class TaskCalendarBridgePlugin extends Plugin {
         freeLimit: FREE_TASK_LIMIT,
       };
       new ExportReportModal(this.app, report, "preview").open();
+    }, (error) => {
+      // Clicking "See why" used to do nothing at all when the walk failed.
+      new Notice(`Task Calendar Bridge could not read your tasks: ${describeError(error)}`, 10000);
     });
   }
 
@@ -956,7 +1001,10 @@ export default class TaskCalendarBridgePlugin extends Plugin {
 
   private async explainItem(item: PreviewItem): Promise<void> {
     const file = this.app.vault.getAbstractFileByPath(item.task.sourcePath);
-    if (!(file instanceof TFile)) return;
+    if (!(file instanceof TFile)) {
+      new Notice(`${item.task.sourcePath} is no longer in this vault.`);
+      return;
+    }
     await this.explainAt(file.path, await this.app.vault.cachedRead(file), item.task.line);
   }
 
@@ -1005,6 +1053,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       inVaultScope,
       vaultState: preview ? (_sourcePath, taskLine, uid) => stateOf(taskLine, uid) : undefined,
       freeLimit: FREE_TASK_LIMIT,
+      today: localToday(),
     });
     new ExplainModal(this.app, explanation).open();
   }

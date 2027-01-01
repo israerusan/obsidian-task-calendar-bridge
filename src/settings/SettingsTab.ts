@@ -448,7 +448,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
           .setValue(this.plugin.settings.weekStart)
           .onChange((value) => {
             this.plugin.settings.weekStart = (["locale", "monday", "sunday"].includes(value) ? value : "locale") as WeekStart;
-            void this.plugin.saveSettings();
+            void this.plugin.saveViewSettings();
           })
       );
 
@@ -458,7 +458,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
       .addToggle((toggle) =>
         toggle.setValue(this.plugin.settings.showWeekNumbers).onChange((value) => {
           this.plugin.settings.showWeekNumbers = value;
-          void this.plugin.saveSettings();
+          void this.plugin.saveViewSettings();
         })
       );
 
@@ -468,7 +468,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
       .addToggle((toggle) =>
         toggle.setValue(this.plugin.settings.previewShowCapped).onChange((value) => {
           this.plugin.settings.previewShowCapped = value;
-          void this.plugin.saveSettings();
+          void this.plugin.saveViewSettings();
         })
       );
   }
@@ -605,6 +605,19 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
   ): void {
     const setting = new Setting(containerEl).setName(name).setDesc(desc);
     if (!this.plugin.settings.isPro) {
+      // Exclusions keep applying without a licence (losing Pro must never widen the output),
+      // so one set while Pro was active has to stay visible, and clearable, once it lapses.
+      const stillApplied = key === "excludeFolders" ? this.plugin.settings.excludeFolders.trim() : "";
+      if (stillApplied) {
+        setting.setDesc(`Still applied: ${stillApplied}. These folders stay out of the calendar until you clear them.`);
+        setting.addButton((button) =>
+          button.setButtonText("Clear").onClick(async () => {
+            this.plugin.settings.excludeFolders = "";
+            await this.plugin.saveSettings();
+            this.display();
+          })
+        );
+      }
       this.lock(setting, name);
       return;
     }

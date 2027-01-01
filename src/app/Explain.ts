@@ -24,6 +24,8 @@ export interface ExplainLineInput {
    */
   vaultState?: (sourcePath: string, line: number, uid: string) => PreviewState | undefined;
   freeLimit: number;
+  /** Today, YYYY-MM-DD: says whether a capped task is further out or already past. */
+  today?: string;
 }
 
 export interface LineExplanation {
@@ -66,7 +68,10 @@ export function explainLine(input: ExplainLineInput): LineExplanation {
   const state = input.vaultState?.(task.sourcePath, task.line, createUid(task));
   if (state === "capped") {
     return {
-      headline: `Not in the vault calendar yet: the free tier exports the next ${input.freeLimit} dated tasks, and this one is further out. Exporting just this note includes it.`,
+      headline:
+        input.today && (task.endDate ?? task.date) < input.today
+          ? `Not in the vault calendar: the free tier exports ${input.freeLimit} dated tasks, upcoming ones first, and this one is already past. Exporting just this note includes it.`
+          : `Not in the vault calendar yet: the free tier exports the next ${input.freeLimit} dated tasks, and this one is further out. Exporting just this note includes it.`,
       excluded: true,
       rows,
       issues,

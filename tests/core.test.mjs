@@ -1253,5 +1253,17 @@ const ics = (tasks, overrides = {}) => generateIcsCalendar(tasks, { ...ICS_OPTIO
   assert.equal(buildObsidianUri({ sourcePath: "A B/C.md" }, ""), undefined, "no vault name means no link, rather than a broken one");
 }
 
+{
+  // Publishing only replaces a calendar this plugin wrote.
+  const { isOwnCalendar, PRODUCT_ID, generateIcsCalendar } = core;
+  const ours = generateIcsCalendar([], { calendarName: "T", productId: PRODUCT_ID, defaultDurationMinutes: 30, timeMode: "floating", timeZone: "", allDayReminderTime: "" }).ics;
+  assert.ok(isOwnCalendar(ours), "our own export");
+  assert.ok(isOwnCalendar("﻿" + ours.replace(/\r\n/g, "\n")), "BOM and LF tolerated");
+  assert.ok(isOwnCalendar(""), "an empty file (a crash mid-write) may be repaired");
+  assert.ok(!isOwnCalendar("BEGIN:VCALENDAR\r\nPRODID:-//Google Inc//Google Calendar 70.9054//EN\r\nEND:VCALENDAR\r\n"), "another app's feed");
+  assert.ok(!isOwnCalendar("my notes about calendars"), "not a calendar at all");
+  assert.ok(!isOwnCalendar("DESCRIPTION:PRODID:-//Task Calendar Bridge//EN\r\n"), "the PRODID must be its own line");
+}
+
 fs.unlinkSync(outfile);
 console.log("core tests passed");

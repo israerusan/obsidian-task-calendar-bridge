@@ -55,7 +55,10 @@ export class ExportReportModal extends Modal {
     if (report.capped > 0) {
       const upsell = contentEl.createDiv({ cls: "task-calendar-bridge-report" });
       upsell.createEl("p", {
-        text: `Your vault has ${report.totalFound} dated tasks. The free tier exported the next ${report.freeLimit}; ${report.capped} were left out.`,
+        text:
+          this.mode === "preview"
+            ? `Your vault has ${report.totalFound} dated tasks. On the free tier the next export writes the next ${report.freeLimit}; ${report.capped} would be left out.`
+            : `Your vault has ${report.totalFound} dated tasks. The free tier exported the next ${report.freeLimit}; ${report.capped} were left out.`,
       });
       new Setting(contentEl).setName("Export every dated task").setDesc("A one-time Pro license removes the cap.").addButton((button) =>
         button
@@ -86,8 +89,10 @@ export class ExportReportModal extends Modal {
     const warnings = report.skipped.filter((item) => !item.fatal && !isExcludedBySetting(item.reason));
     const excluded = report.skipped.filter((item) => isExcludedBySetting(item.reason));
 
-    if (report.counts.lost === 0 && report.counts.warnings === 0) {
-      contentEl.createEl("p", { text: "Every dated task was exported." });
+    // Only when it is true: the free cap and duplicate identities leave tasks out too, and
+    // neither is counted in `counts`.
+    if (report.counts.lost === 0 && report.counts.warnings === 0 && report.capped === 0 && report.duplicateIds.length === 0) {
+      contentEl.createEl("p", { text: this.mode === "preview" ? "Every dated task would be exported." : "Every dated task was exported." });
     }
 
     // Ordered by what the user came to find out. "Not exported" first, always.

@@ -230,6 +230,23 @@ const md = (lines) => lines.join("\n");
   assert.deepEqual(days.get("2026-10-13").map((entry) => entry.kind), ["continues"], "Monday's instance is still running on Tuesday");
 }
 
+{
+  // A timed event past midnight continues on the next day, as the file has it.
+  const parsed = parseTasksFromMarkdown(
+    [
+      "- [ ] Late shift [due:: 2026-10-20] [start:: 23:30] [duration:: 2h]",
+      "- [ ] To midnight [due:: 2026-10-20] [start:: 23:00] [duration:: 1h]",
+      "- [ ] Evening [due:: 2026-10-20] [start:: 18:00]",
+    ].join("\n"),
+    "Night.md",
+    PRO
+  );
+  const preview = buildPreview({ tasks: parsed.tasks, skipped: [], rights: entitlements(settings({ isPro: true })), today, options: OPTIONS, vaultName: "Vault", now: FROZEN });
+  const days = entriesByDay(preview.items, "2026-10-20", "2026-10-22");
+  assert.deepEqual(days.get("2026-10-21").map((e) => `${e.item.task.title}:${e.kind}`), ["Late shift:continues"], "23:30 + 2h runs into Wednesday; ending at 00:00 does not");
+  assert.equal(days.has("2026-10-22"), false);
+}
+
 // --- SharedResult: one computation at a time, never a stale answer -------------------------
 
 {

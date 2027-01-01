@@ -1,4 +1,4 @@
-import { addDays, generateIcsCalendar, type CalendarTask } from "../core";
+import { addDays, generateIcsCalendar, PRODUCT_ID, type CalendarTask } from "../core";
 import type { CalendarOptions } from "./ExportPlan";
 
 /**
@@ -23,7 +23,7 @@ export function sampleEventLines(options: CalendarOptions, today: string, now: D
     [task],
     {
       calendarName: options.calendarName,
-      productId: "-//Task Calendar Bridge//EN",
+      productId: PRODUCT_ID,
       defaultDurationMinutes: options.defaultDurationMinutes,
       timeMode: options.timeMode,
       timeZone: options.timeZone,

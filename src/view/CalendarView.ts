@@ -1,5 +1,6 @@
 import { App, ItemView, Keymap, Menu, Modal, Notice, moment, setIcon, setTooltip, type WorkspaceLeaf } from "obsidian";
-import { addDays, localToday, monthGrid, shiftMonth, type GridDay } from "../core";
+import { addDays, isSameFile, localToday, monthGrid, shiftMonth, type GridDay } from "../core";
+import { isPublishSupported } from "../publish";
 import { entriesByDay, type CalendarPreview, type DayEntry, type PreviewItem } from "../app";
 import type { LastExport, TaskCalendarBridgeSettings } from "../settings/schema";
 
@@ -42,6 +43,8 @@ export interface CalendarViewHost {
   createSampleTaskNote(): Promise<void>;
   openSettings(): void;
   saveSettings(): Promise<void>;
+  /** Saves a setting only the view reads, without rebuilding the preview. */
+  saveViewSettings(): Promise<void>;
   openTask(item: PreviewItem, newLeaf: boolean | "tab" | "split" | "window"): Promise<void>;
   explainTask(item: PreviewItem): void;
   purchaseUrl: string;
@@ -241,7 +244,9 @@ export class TaskCalendarView extends ItemView {
       return;
     }
 
-    const failed = snapshot.lastExport?.error && snapshot.lastExport.path === snapshot.path ? snapshot.lastExport.error : null;
+    // isSameFile, as everywhere else: the vault folds case and Unicode form.
+    const sameCalendar = Boolean(snapshot.lastExport && isSameFile(snapshot.lastExport.path, snapshot.path));
+    const failed = snapshot.lastExport?.error && sameCalendar ? snapshot.lastExport.error : null;
     const exportNow = (): void => void this.host.exportVaultTasks(true);
     const report = (): void => this.host.showPreviewReport();
     let state: { cls: string; text: string; detail: string; action: () => void };
@@ -249,14 +254,18 @@ export class TaskCalendarView extends ItemView {
       state = { cls: "is-busy", text: "Updating…", detail: "An export is running or about to.", action: report };
     } else if (failed) {
       state = { cls: "is-error", text: "Export failed", detail: `${failed} Click to try again.`, action: exportNow };
-    } else if (snapshot.lastExport?.publishError && snapshot.lastExport.path === snapshot.path && this.host.settings.publishEnabled) {
+    } else if (snapshot.lastExport?.publishError && sameCalendar && this.host.settings.publishEnabled) {
       // The file in the vault can be perfect while the published copy — the one people actually
       // subscribe to — has stopped updating. Green would be a lie.
+      // On a phone the failure is the desktop's, carried over, and retrying here cannot publish.
+      const here = isPublishSupported();
       state = {
         cls: "is-error",
         text: "Publishing failed",
-        detail: `The vault file is written, but the published copy is not: ${snapshot.lastExport.publishError} Click to try again.`,
-        action: exportNow,
+        detail: here
+          ? `The vault file is written, but the published copy is not: ${snapshot.lastExport.publishError} Click to try again.`
+          : `Your desktop reported that publishing failed: ${snapshot.lastExport.publishError} Fix it there; this device cannot publish.`,
+        action: here ? exportNow : report,
       };
     } else if (snapshot.file === "unreadable") {
       state = {
@@ -593,7 +602,7 @@ export class TaskCalendarView extends ItemView {
         .setChecked(this.host.settings.previewShowCapped)
         .onClick(() => {
           this.host.settings.previewShowCapped = !this.host.settings.previewShowCapped;
-          void this.host.saveSettings();
+          void this.host.saveViewSettings();
           this.render();
         })
     );
@@ -604,7 +613,7 @@ export class TaskCalendarView extends ItemView {
         .setChecked(this.host.settings.showWeekNumbers)
         .onClick(() => {
           this.host.settings.showWeekNumbers = !this.host.settings.showWeekNumbers;
-          void this.host.saveSettings();
+          void this.host.saveViewSettings();
           this.render();
         })
     );

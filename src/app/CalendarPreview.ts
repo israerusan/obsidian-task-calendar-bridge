@@ -1,4 +1,4 @@
-import { addDays, compareDates, createUid, matchesSignature, occurrencesBetween, type CalendarTask, type DuplicateIdentity, type SkipCounts, type SkippedTask } from "../core";
+import { addDays, compareDates, createUid, lastEventDay, matchesSignature, occurrencesBetween, type CalendarTask, type DuplicateIdentity, type SkipCounts, type SkippedTask } from "../core";
 import { buildCalendar, selectForExport, type CalendarOptions } from "./ExportPlan";
 import type { Entitlements } from "./Entitlements";
 
@@ -23,6 +23,8 @@ export interface PreviewItem {
   task: CalendarTask;
   uid: string;
   state: PreviewState;
+  /** Days after its start the event still occupies, as the file writes it (see lastEventDay). */
+  spanDays: number;
 }
 
 export interface CalendarPreview {
@@ -62,18 +64,19 @@ export function buildPreview(input: PreviewInput): CalendarPreview {
   const claimed = new Set<string>();
   const items: PreviewItem[] = [];
   let duplicates = 0;
+  const span = (task: CalendarTask): number => Math.max(0, daysBetween(task.date, lastEventDay(task, input.options.defaultDurationMinutes)));
   for (const task of selected.tasks) {
     const uid = createUid(task);
     if (claimed.has(uid)) {
       duplicates++;
-      items.push({ task, uid, state: "duplicate" });
+      items.push({ task, uid, state: "duplicate", spanDays: span(task) });
       continue;
     }
     claimed.add(uid);
-    items.push({ task, uid, state: "exported" });
+    items.push({ task, uid, state: "exported", spanDays: span(task) });
   }
   for (const task of input.tasks) {
-    if (!inFile.has(task)) items.push({ task, uid: createUid(task), state: "capped" });
+    if (!inFile.has(task)) items.push({ task, uid: createUid(task), state: "capped", spanDays: span(task) });
   }
 
   return {
@@ -133,8 +136,7 @@ export function entriesByDay(items: PreviewItem[], from: string, to: string): Ma
   };
 
   for (const item of items) {
-    const { task } = item;
-    const spanDays = task.endDate ? Math.max(0, daysBetween(task.date, task.endDate)) : 0;
+    const { task, spanDays } = item;
     // A one-off event starts once; a repeating one on every occurrence, so look back far enough
     // to catch an instance that began before the window and is still running inside it.
     const starts = task.recurrence

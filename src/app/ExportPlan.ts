@@ -1,4 +1,5 @@
 import {
+  PRODUCT_ID,
   compareTasks,
   countSkips,
   generateIcsCalendar,
@@ -110,7 +111,6 @@ export interface BuiltCalendar {
   sample: SkippedTask[];
 }
 
-const PRODUCT_ID = "-//Task Calendar Bridge//EN";
 /** Duplicate-id records kept in the persisted copy. */
 const PERSISTED_DUPLICATE_LIMIT = 50;
 

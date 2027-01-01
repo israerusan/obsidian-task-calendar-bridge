@@ -11,6 +11,20 @@ export interface IcsResult {
 
 const UID_DOMAIN = "task-calendar-bridge";
 
+/** The PRODID every calendar this plugin writes carries (unchanged since 1.0). */
+export const PRODUCT_ID = "-//Task Calendar Bridge//EN";
+
+/**
+ * Whether a calendar file was written by this plugin: it carries our PRODID. A file without it
+ * (another app's feed, an export the user kept) must never be replaced. An empty file, what a
+ * crash mid-write leaves, is ours to repair.
+ */
+export function isOwnCalendar(text: string): boolean {
+  const body = text.replace(/^\uFEFF/, "");
+  if (body.trim() === "") return true;
+  return body.split(/\r?\n/).some((line) => line === `PRODID:${PRODUCT_ID}`);
+}
+
 export function generateIcsCalendar(tasks: CalendarTask[], options: IcsOptions, now: Date = new Date()): IcsResult {
   const stamp = formatUtcStamp(now);
   const lines = [
@@ -75,11 +89,11 @@ function taskToEventLines(task: CalendarTask, options: IcsOptions, stamp: string
     const start = formatDateTime(task.date, task.startTime, options, Boolean(task.recurrence), tzid);
     lines.push(`DTSTART${start.prefix}:${start.value}`);
 
-    const minutes = task.durationMinutes && task.durationMinutes > 0 ? task.durationMinutes : options.defaultDurationMinutes;
+    const minutes = eventMinutes(task, options.defaultDurationMinutes);
     if (task.endDate && task.endDate !== task.date) {
       // A multi-day timed task runs to the same clock time (plus its duration)
       // on the end date. Previously the end date was silently discarded.
-      const end = addMinutes(task.endDate, task.startTime, minutes);
+      const end = timedEnd(task, minutes);
       const formatted = formatDateTime(end.date, end.time, options, Boolean(task.recurrence), tzid);
       lines.push(`DTEND${formatted.prefix}:${formatted.value}`);
     } else {
@@ -264,6 +278,29 @@ function formatDateTime(
     if (utc) return { prefix: "", value: utc };
   }
   return { prefix: "", value: formatFloatingDateTime(date, time) };
+}
+
+function eventMinutes(task: CalendarTask, defaultDurationMinutes: number): number {
+  return task.durationMinutes && task.durationMinutes > 0 ? task.durationMinutes : defaultDurationMinutes;
+}
+
+/** Where a timed event ends: its end date's start time (or its own date's), plus its duration. */
+function timedEnd(task: CalendarTask, minutes: number): { date: string; time: string } {
+  const endDay = task.endDate && task.endDate !== task.date ? task.endDate : task.date;
+  return addMinutes(endDay, task.startTime ?? "00:00", minutes);
+}
+
+/**
+ * The last calendar day an event occupies, inclusive, exactly as written to the file: an
+ * all-day task's end date, or the day a timed one ends (23:30 for two hours runs into the
+ * next day; one ending at exactly midnight does not). The sidebar view draws from this, so it
+ * can never show a shorter event than the calendar app does.
+ */
+export function lastEventDay(task: CalendarTask, defaultDurationMinutes: number): string {
+  if (!task.startTime) return task.endDate && task.endDate > task.date ? task.endDate : task.date;
+  const end = timedEnd(task, eventMinutes(task, defaultDurationMinutes));
+  const last = end.time === "00:00" && end.date > task.date ? addDays(end.date, -1) : end.date;
+  return last > task.date ? last : task.date;
 }
 
 function addMinutes(date: string, time: string, minutes: number): { date: string; time: string } {
