@@ -72,6 +72,8 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   private externalApplied = 0;
   /** A pending one-shot retry after a failed external read (a timer handle), or 0. */
   private externalRetry = 0;
+  /** The one retry has been used; cleared by the next read that produces a result. */
+  private externalRetried = false;
   /** Release notes and first-run guidance have run (or been decided) this session. */
   private startupGuidanceDone = false;
   private layoutIsReady = false;
@@ -988,20 +990,19 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     try {
       raw = await this.app.vault.adapter.read(this.dataPath());
     } catch {
-      // Mid-sync (EBUSY, or gone for a moment in a write-and-rename): one more look shortly,
-      // since no further notification may come.
-      if (!this.unloaded && !this.externalRetry) {
-        this.externalRetry = window.setTimeout(() => {
-          this.externalRetry = 0;
-          void this.onExternalSettingsChange();
-        }, 1000);
-      }
+      this.retryExternalOnce();
       return;
     }
     if (this.unloaded || seq < this.externalApplied) return;
-    this.externalApplied = seq;
     const wasUnreadable = this.store.unreadable;
     const outcome = this.store.adoptExternal(raw, generation);
+    if (outcome === "invalid") {
+      // Half-written: not a result, so it supersedes nothing (an older good read still counts).
+      this.retryExternalOnce();
+      return;
+    }
+    this.externalApplied = seq;
+    this.externalRetried = false;
     if (outcome === "later") {
       this.externalRecheck = true;
       if (!this.store.writingNow) void this.onExternalSettingsChange(); // the write already settled
@@ -1024,6 +1025,20 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       // Recovered after startup: this session's release notes and guidance were skipped for it.
       if (this.layoutIsReady) this.runStartupGuidance();
     }
+  }
+
+  /**
+   * A failed or half-written external read: one more look a second later, since no further
+   * notification may come (a write-and-rename, a sync client's lock). One, not a poll: a file
+   * that stays unreadable is left to the next change Obsidian reports.
+   */
+  private retryExternalOnce(): void {
+    if (this.unloaded || this.externalRetry || this.externalRetried) return;
+    this.externalRetried = true;
+    this.externalRetry = window.setTimeout(() => {
+      this.externalRetry = 0;
+      void this.onExternalSettingsChange();
+    }, 1000);
   }
 
   /** Redraws the views. The preview is reused if nothing it reads has changed. */

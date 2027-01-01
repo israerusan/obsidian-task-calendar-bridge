@@ -41,7 +41,7 @@ function snapshot(value: unknown): Record<string, unknown> {
 }
 
 /** What adoptExternal did: deferred, nothing to take, or taken (with a migration notice). */
-export type AdoptOutcome = "later" | "ignored" | { notice: string | undefined };
+export type AdoptOutcome = "later" | "ignored" | "invalid" | { notice: string | undefined };
 
 export class SettingsStore {
   settings: TaskCalendarBridgeSettings = { ...DEFAULT_SETTINGS };
@@ -106,9 +106,9 @@ export class SettingsStore {
     try {
       parsed = JSON.parse(raw);
     } catch {
-      return "ignored";
+      return "invalid";
     }
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return "ignored";
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return "invalid";
     const record = parsed as Record<string, unknown>;
     const wasUnreadable = this.unreadable;
     const incoming: Record<string, unknown> = Object.assign({}, DEFAULT_SETTINGS, record);
@@ -230,7 +230,11 @@ export class SettingsStore {
 
   /** Pushes a pending write through — the settings tab closing must not lose a typed value. */
   async flush(): Promise<void> {
+    // Nothing scheduled and nothing changed since the file was last read or written: closing
+    // the settings tab wrote data.json anyway, and every synced device then re-read it.
+    const pending = this.lane.isScheduled;
     this.lane.cancel();
+    if (!pending && JSON.stringify(snapshot(this.settings)) === JSON.stringify(this.base)) return;
     await this.save();
   }
 

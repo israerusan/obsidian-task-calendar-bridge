@@ -44,6 +44,8 @@ function showFieldError(host: HTMLElement, message: string): HTMLElement {
 export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
   plugin: PluginHost;
   private licenseDraft = "";
+  /** The key the licence field was drawn with; an untouched field never re-activates. */
+  private licenseDrawn = "";
   private licenseMessage = "";
   /**
    * A key that failed verification, kept on screen so it can be repaired.
@@ -67,6 +69,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     containerEl.empty();
     this.pendingCommits = [];
     this.licenseDraft = this.licenseRejected || this.plugin.settings.licenseKey;
+    this.licenseDrawn = this.licenseDraft;
 
     this.renderLoadFailure(containerEl);
     this.renderLicense(containerEl);
@@ -172,7 +175,10 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
   private async activate(): Promise<void> {
     const key = this.licenseDraft.trim();
     // Blur fires on any focus change, including clicking another setting, so an
-    // unchanged field must do nothing at all — not re-render and steal focus.
+    // unchanged field must do nothing at all — not re-render and steal focus. "Unchanged" is
+    // against what the field was drawn with: a key adopted from another device since then must
+    // not be replaced by the old one still sitting in the field.
+    if (key === this.licenseDrawn.trim() && !this.licenseRejected) return;
     if (key === this.plugin.settings.licenseKey && !this.licenseRejected) return;
 
     if (!key) {
@@ -512,7 +518,13 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
       .addText((text) => {
         if (options.placeholder) text.setPlaceholder(options.placeholder);
         text.setValue(options.value);
+        // What the field was drawn with. A commit of an untouched field does nothing: closing the
+        // tab ran every commit, and one holding a value drawn before another device's change was
+        // adopted (or before a recovered settings file was read) wrote the stale value back. It
+        // also wrote data.json and rebuilt the preview twice on every close.
+        let drawn = options.value;
         const commit = (): void => {
+          if (text.getValue() === drawn && errorEl === null) return;
           errorEl?.remove();
           errorEl = null;
           const result = options.parse(text.getValue());
@@ -521,6 +533,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
             return;
           }
           text.setValue(result.value);
+          drawn = result.value;
           options.apply(result.value);
           void this.plugin.saveSettings();
         };

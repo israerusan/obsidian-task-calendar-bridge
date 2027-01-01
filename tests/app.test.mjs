@@ -1054,8 +1054,8 @@ const settings = (over = {}) => ({
     assert.equal(store.writingNow, false);
     assert.equal(idle, 1, "the caller is told when our writes settle, to re-read then");
     assert.equal(store.adoptExternal(saves[0], store.generation), "ignored", "our own write, echoed back");
-    assert.equal(store.adoptExternal('{"outputPath": "Cal', store.generation), "ignored", "half-synced");
-    assert.equal(store.adoptExternal("[]", store.generation), "ignored", "not a settings object");
+    assert.equal(store.adoptExternal('{"outputPath": "Cal', store.generation), "invalid", "half-synced");
+    assert.equal(store.adoptExternal("[]", store.generation), "invalid", "not a settings object");
     // A read started before a write of ours may hold bytes older than it.
     const genBefore = store.generation;
     const second = store.save();
