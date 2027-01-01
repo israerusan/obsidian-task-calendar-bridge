@@ -468,8 +468,12 @@ export default class TaskCalendarBridgePlugin extends Plugin {
    */
   private vaultExport(showNotice: boolean): Promise<void> {
     return this.runExportNow("whole vault", this.settings.vaultOutputPath, showNotice, async () => {
-      const { tasks, skipped } = await this.collectVaultTasks();
-      const selected = selectForExport(tasks, this.entitlements(), localToday());
+      // Every setting the export reads, taken before the walk (which can take a while on a large
+      // vault): one changed meanwhile otherwise mixed in, such as repeating tasks turned on after
+      // the notes were read without their rules. The change schedules its own export.
+      const rights = this.entitlements();
+      const { tasks, skipped } = await this.collectVaultTasks(this.parseOptions(), this.folderFilter());
+      const selected = selectForExport(tasks, rights, localToday());
       return { ...selected, skipped };
     });
   }
@@ -556,11 +560,13 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     }
 
     try {
+      // Taken before collecting, like the rest of what the export reads (see vaultExport).
+      const options = this.calendarOptions();
       const collected = await collect();
       const built = buildCalendar({
         tasks: collected.tasks,
         skipped: collected.skipped,
-        options: this.calendarOptions(),
+        options,
         // Read once, here, rather than reached for in the middle of building the file.
         vaultName: this.app.vault.getName(),
         now: new Date(),

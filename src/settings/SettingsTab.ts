@@ -206,6 +206,15 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
    * focus bookkeeping it needed lost typed values and clicks.
    */
   refreshAfterAdoption(): void {
+    this.redrawKeeping();
+  }
+
+  /**
+   * Redraws the tab, keeping what the user is in the middle of (see refreshAfterAdoption): for
+   * an adoption, and for the tab's own redraws (a dropdown that adds or removes a field, a
+   * Clear button), which dropped a rejected path the user was still correcting.
+   */
+  private redrawKeeping(): void {
     const el = this.containerEl;
     if (!el.isConnected) return;
     const doc = el.ownerDocument;
@@ -622,7 +631,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
               this.plugin.settings.timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
             }
             void this.plugin.saveSettings();
-            this.display();
+            this.redrawKeeping();
           })
       );
 
@@ -832,7 +841,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
             const last = this.plugin.settings.lastExport;
             if (last?.publishError) this.plugin.settings.lastExport = { ...last, publishError: undefined };
             await this.plugin.saveSettings();
-            this.display();
+            this.redrawKeeping();
           })
         );
     }
@@ -915,7 +924,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
           button.setButtonText("Clear").onClick(async () => {
             this.plugin.settings.excludeFolders = "";
             await this.plugin.saveSettings();
-            this.display();
+            this.redrawKeeping();
           })
         );
       }
