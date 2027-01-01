@@ -3,7 +3,7 @@
 All notable changes to Task Calendar Bridge are documented here. This project
 follows [Semantic Versioning](https://semver.org/).
 
-## [1.3.1] - 2026-12-31
+## [1.3.1] - 2027-01-01
 
 A fixes-only release from repeated rounds of outside review (Grok, GitHub
 Copilot, Codex and Claude). Event identity is untouched: no event changes UID,
