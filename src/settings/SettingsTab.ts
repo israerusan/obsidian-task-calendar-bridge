@@ -41,6 +41,9 @@ function showFieldError(host: HTMLElement, message: string): HTMLElement {
 }
 
 
+/** What can hold focus in the tab, in document order; see refreshAfterAdoption. */
+const FOCUSABLE = "input, textarea, select, button, [tabindex]:not([tabindex='-1'])";
+
 export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
   plugin: PluginHost;
   private licenseDraft = "";
@@ -109,12 +112,18 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     if (this.redrawArmed) return;
     this.redrawArmed = true;
     const onFocusOut = (): void => {
-      // After the blur commit and the focus move have both happened.
+      // After the blur commit and the focus move have both happened. Also when focus moved to
+      // another control in the tab (straight onto a toggle that another device just changed):
+      // the redraw puts focus back on the control at the same place, so no keystroke is lost.
       doc.defaultView?.setTimeout(() => {
-        if (el.contains(doc.activeElement)) return;
         el.removeEventListener("focusout", onFocusOut);
         this.redrawArmed = false;
-        if (el.isConnected) this.display();
+        if (!el.isConnected) return;
+        const focusable = (): HTMLElement[] => Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE));
+        const active = doc.activeElement;
+        const at = active instanceof HTMLElement && el.contains(active) ? focusable().indexOf(active) : -1;
+        this.display();
+        if (at !== -1) focusable()[at]?.focus();
       }, 0);
     };
     el.addEventListener("focusout", onFocusOut);
@@ -134,6 +143,14 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     // how someone finishes typing in one.
     for (const commit of this.pendingCommits) commit();
     this.pendingCommits = [];
+    // A pasted key in a still-focused licence field: closing detaches it without a blur, and the
+    // next draw replaced the draft with the stored key. Verified before it is stored, as ever.
+    // The tab is gone, so a rejection is told in a notice; the stored licence is unchanged.
+    if (this.licenseDraft.trim() !== this.licenseDrawn.trim()) {
+      void this.activate(true).then(() => {
+        if (this.licenseRejected) new Notice(this.licenseMessage, 12000);
+      });
+    }
     void this.plugin.flushSettings(this.openedAt);
     this.openedAt = undefined;
   }
@@ -213,7 +230,8 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     // against what the field was drawn with: a key adopted from another device since then must
     // not be replaced by the old one still sitting in the field.
     if (fromBlur && key === this.licenseDrawn.trim() && !this.licenseRejected) return;
-    if (key === this.plugin.settings.licenseKey && !this.licenseRejected) return;
+    // An empty field is still answered when asked (Activate, Enter): the message below.
+    if (key === this.plugin.settings.licenseKey && !this.licenseRejected && (fromBlur || key)) return;
 
     if (!key) {
       // Emptying the field and clicking away used to wipe the stored key —

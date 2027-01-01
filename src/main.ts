@@ -681,6 +681,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   }
 
   async saveSettings(): Promise<void> {
+    this.settingsSaves++;
     try {
       await this.persist();
     } finally {
@@ -749,14 +750,20 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     await this.persist(async () => {
       wrote = await this.store.flush();
     });
-    const changed = wrote || since === undefined || this.store.generation !== since;
+    const changed = wrote || since === undefined || this.settingsSaves !== since;
     if (changed && this.entitlements().autoExport) this.exportLane.schedule();
   }
 
-  /** The settings write generation; see flushSettings. */
+  /**
+   * How many setting changes have been saved this session; see flushSettings. Counts
+   * saveSettings only: the export record (saveViewSettings) is no setting, and counting it made
+   * an untouched tab, left open across an auto-export, run another export on close.
+   */
   settingsGeneration(): number {
-    return this.store.generation;
+    return this.settingsSaves;
   }
+
+  private settingsSaves = 0;
 
   /** What this licence allows, derived in one place rather than at 22 call sites. */
   private entitlements(): Entitlements {
