@@ -58,7 +58,16 @@ type ControlPlace = { name: string; index: number; kind: string };
 
 /** Tag and type: a text field and the button drawn in its place are not the same control. */
 function controlKind(el: Element): string {
-  return `${el.tagName}:${el.getAttribute("type") ?? ""}`;
+  // A button by its label too: after "Clear", the "Get Pro" button in its slot is a different
+  // control, and the next Enter would open the purchase page.
+  const label = el.tagName === "BUTTON" || el.tagName === "A" ? (el.getAttribute("aria-label") ?? el.textContent ?? "") : "";
+  return `${el.tagName}:${el.getAttribute("type") ?? ""}:${label}`;
+}
+
+/** The element an event came from, in whichever window holds the tab (a pop-out has its own Node). */
+function eventElement(event: Event): HTMLElement | null {
+  const target = event.target as Node | null;
+  return target && typeof target.instanceOf === "function" && target.instanceOf(HTMLElement) ? target : null;
 }
 
 /**
@@ -118,8 +127,8 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     // Which fields the user has typed in since they were drawn; see refreshAfterAdoption. Every
     // draw makes new inputs, so the mark goes with them.
     this.containerEl.addEventListener("input", (event) => {
-      const target = event.target;
-      if (!(target instanceof Node) || !target.instanceOf(HTMLElement)) return;
+      const target = eventElement(event);
+      if (!target) return;
       target.dataset.tcbEdited = "";
       // A rejected value carried over an adoption, now edited into one its field accepted (no
       // error after its handler ran): no longer a draft, or the next adoption would carry the
@@ -136,8 +145,8 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     // adoption must show the adopted value, not this one (a rejected or uncommitted value is
     // carried by its own mark).
     this.containerEl.addEventListener("focusout", (event) => {
-      const target = event.target;
-      if (!(target instanceof Node) || !target.instanceOf(HTMLElement)) return;
+      const target = eventElement(event);
+      if (!target) return;
       // Focus leaving the window (another app), not the field: the edit is not done, and the
       // field is still where typing resumes, a trailing space included.
       if (event.relatedTarget === null && !target.ownerDocument.hasFocus()) return;
@@ -375,7 +384,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
               this.plugin.settings.licenseKey = "";
               this.licenseMessage = "";
               await this.plugin.refreshLicense();
-              this.display();
+              this.redrawIfShown();
             })();
           })
         );
@@ -392,9 +401,13 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     }
   }
 
-  /** A redraw, unless the tab has closed: drawing a closed tab set `openedAt` for no visit. */
+  /**
+   * A redraw, unless the tab has closed (drawing a closed tab set `openedAt` for no visit),
+   * keeping what the user is in the middle of (see redrawKeeping). Every redraw from inside the
+   * tab goes through here or redrawKeeping; display() itself is for Obsidian's own draws.
+   */
   private redrawIfShown(): void {
-    if (this.containerEl.isConnected) this.display();
+    this.redrawKeeping();
   }
 
   /**
@@ -470,6 +483,9 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     this.licenseRejected = "";
     this.licenseMessage = "";
     await this.plugin.refreshLicense();
+    // Drawn with this key now: not a draft to carry over the redraw.
+    this.licenseDrawn = key;
+    this.licenseDraft = key;
     this.redrawIfShown();
 
     // The two features Pro is sold on — auto-export and publishing — default to

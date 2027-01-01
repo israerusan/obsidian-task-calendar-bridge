@@ -468,9 +468,9 @@ export default class TaskCalendarBridgePlugin extends Plugin {
    */
   private vaultExport(showNotice: boolean): Promise<void> {
     return this.runExportNow("whole vault", this.settings.vaultOutputPath, showNotice, async () => {
-      // Every setting the export reads, taken before the walk (which can take a while on a large
-      // vault): one changed meanwhile otherwise mixed in, such as repeating tasks turned on after
-      // the notes were read without their rules. The change schedules its own export.
+      // Every setting the walk reads, taken before it (it can take a while on a large vault): one
+      // changed meanwhile otherwise mixed in, such as repeating tasks turned on after the notes
+      // were read without their rules. A change during the walk makes runExportSteps collect again.
       const rights = this.entitlements();
       const { tasks, skipped } = await this.collectVaultTasks(this.parseOptions(), this.folderFilter());
       const selected = selectForExport(tasks, rights, localToday());
@@ -560,17 +560,28 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     }
 
     try {
-      // Taken before collecting, like the rest of what the export reads (see vaultExport).
-      const options = this.calendarOptions();
-      const collected = await collect();
-      const built = buildCalendar({
-        tasks: collected.tasks,
-        skipped: collected.skipped,
-        options,
-        // Read once, here, rather than reached for in the middle of building the file.
-        vaultName: this.app.vault.getName(),
-        now: new Date(),
-      });
+      // Collected and built from one set of settings: a change while the walk ran (here or
+      // adopted from another device: a folder excluded, publishing turned on) collects again, so
+      // a feed is never built under the old filter and published under the new settings. Three
+      // tries, so typing in the settings tab cannot hold an export off for ever.
+      let collected: Awaited<ReturnType<typeof collect>>;
+      let built: ReturnType<typeof buildCalendar>;
+      for (let attempt = 1; ; attempt++) {
+        const generation = this.settingsGeneration();
+        const options = this.calendarOptions();
+        collected = await collect();
+        built = buildCalendar({
+          tasks: collected.tasks,
+          skipped: collected.skipped,
+          options,
+          // Read once, here, rather than reached for in the middle of building the file.
+          vaultName: this.app.vault.getName(),
+          now: new Date(),
+        });
+        if (generation === this.settingsGeneration() || attempt === 3 || this.unloaded) break;
+      }
+      // What publishing may do, as of the settings the calendar was built from.
+      const rights = this.entitlements();
 
       await this.writer.writeToVault(check.path, built.ics, built.signature);
 
@@ -584,7 +595,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       // by every export on this device as if it had just failed here.
       let carried = false;
       const step = planPublish({
-        rights: this.entitlements(),
+        rights,
         supported: isPublishSupported(),
         previous: this.settings.lastExport,
         path: check.path,
@@ -776,6 +787,11 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   }
 
   private settingsEdits = 0;
+
+  /** Changes when any setting does, in this session or adopted from another device. */
+  private settingsGeneration(): string {
+    return `${this.settingsEdits}:${this.externalApplied}`;
+  }
 
   /** What this licence allows, derived in one place rather than at 22 call sites. */
   private entitlements(): Entitlements {

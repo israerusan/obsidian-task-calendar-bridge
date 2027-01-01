@@ -39,6 +39,11 @@ so nothing is duplicated in a calendar you have already imported.
   locked), instead of holding every change until a restart. Starting Obsidian
   no longer rewrites the settings file when nothing changed, so a device
   opened before its sync client caught up cannot win with its older copy.
+- **A setting changed while an export ran is no longer half applied.** Turning
+  on repeating tasks, or excluding a folder and turning publishing on, during a
+  long whole-vault export built the file from a mix of old and new settings
+  (and could publish tasks from the folder you had just excluded). The export
+  now notices the change and reads the vault again.
 - **The settings tab rebuilt itself after every change**, dropping keyboard
   focus: Obsidian counted each of the plugin's own saves as a change from
   elsewhere. It now redraws only for a real one. A setting changed on another
