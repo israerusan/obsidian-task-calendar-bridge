@@ -1086,6 +1086,43 @@ const settings = (over = {}) => ({
     assert.equal(saves.length, 1, "writes resume");
   }
 
+  // An outside change arriving while a local edit waits on its debounce: merged by key, so the
+  // edit survives and the desktop's publish failure is not erased by the pending write.
+  {
+    const lane = new TaskLane({ timer: noTimer, delayMs: 500, run: async () => {} });
+    const store = new SettingsStore(
+      { load: async () => ({ calendarName: "Tasks" }), save: async () => {}, path: () => "p", exists: async () => true },
+      lane,
+      () => true
+    );
+    await store.load();
+    const desktop = { ...JSON.parse(JSON.stringify(store.settings)), lastExport: { at: "x", scope: "vault", path: "a.ics", eventCount: 1, skippedCount: 0, publishError: "E" } };
+    store.settings.calendarName = "Typed on the phone";
+    lane.schedule();
+    assert.equal(store.busy, true, "a write is scheduled, not started");
+    assert.deepEqual(store.adoptExternal(JSON.stringify(desktop, null, 2), store.generation), { notice: undefined });
+    assert.equal(store.settings.calendarName, "Typed on the phone", "the pending local edit is kept");
+    assert.equal(store.settings.lastExport.publishError, "E", "and the desktop's record is taken");
+    // Another device's file equal to what we already merged: nothing new.
+    assert.equal(store.adoptExternal(JSON.stringify(desktop, null, 2), store.generation), "ignored");
+  }
+
+  // A device still on 1.0.x saving its legacy keys mid-session: dropped, not re-migrated.
+  {
+    const lane = new TaskLane({ timer: noTimer, delayMs: 0, run: async () => {} });
+    const store = new SettingsStore(
+      { load: async () => ({ vaultOutputPath: "Mine/cal.ics" }), save: async () => {}, path: () => "p", exists: async () => true },
+      lane,
+      () => true
+    );
+    await store.load();
+    const legacy = { ...JSON.parse(JSON.stringify(store.settings)), outputPath: "Old/feed.ics", maxFreeTasks: 5, calendarName: "From phone" };
+    assert.deepEqual(store.adoptExternal(JSON.stringify(legacy), store.generation), { notice: undefined });
+    assert.equal(store.settings.vaultOutputPath, "Mine/cal.ics", "the path changed here is not reset");
+    assert.equal(store.settings.calendarName, "From phone");
+    assert.equal("outputPath" in store.settings, false);
+  }
+
   // A restored 1.0.x file is migrated on adoption exactly as at startup.
   {
     const lane = new TaskLane({ timer: noTimer, delayMs: 0, run: async () => {} });

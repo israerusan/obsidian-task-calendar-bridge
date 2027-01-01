@@ -31,6 +31,15 @@ export interface LoadOutcome {
   notice?: string;
 }
 
+/** How an unreadable settings file comes back, said the same way in the notice and the settings tab. */
+export const UNREADABLE_RECOVERY =
+  "Nothing will be saved until that file can be read: it is picked up by itself once it changes (restore or fix it), or when Obsidian restarts.";
+
+/** A deep copy, as JSON sees it. */
+function snapshot(value: unknown): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+}
+
 /** What adoptExternal did: deferred, nothing to take, or taken (with a migration notice). */
 export type AdoptOutcome = "later" | "ignored" | { notice: string | undefined };
 
@@ -54,8 +63,7 @@ export class SettingsStore {
         unreadable: true,
         notice:
           `Task Calendar Bridge could not read its settings file, so it has not changed anything. ` +
-          `Your license key and settings are still in ${this.data.path()}. Nothing will be saved until that file can be read: ` +
-          `it is picked up by itself once it changes (restore or fix it), or when Obsidian restarts.`,
+          `Your license key and settings are still in ${this.data.path()}. ${UNREADABLE_RECOVERY}`,
       };
     }
 
@@ -63,7 +71,9 @@ export class SettingsStore {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, record);
     this.tidy();
 
-    return { unreadable: false, notice: this.migrateFrom104(record) };
+    const notice = this.migrateFrom104(record);
+    this.base = snapshot(this.settings);
+    return { unreadable: false, notice };
   }
 
   /** The coercions every loaded record gets, from disk at startup or from another device. */
@@ -78,13 +88,20 @@ export class SettingsStore {
    * data.json as another device (or a sync client) left it, mid-session. True when it was
    * adopted. Without this a running device kept its stale copy and wrote it back on the next
    * save: a phone's export erased the publish failure the desktop had just recorded, and any
-   * setting changed elsewhere reverted. Ignored when it says what memory says (our own write:
-   * Obsidian reports those too) and when it doesn't parse (half-synced). Deferred (`"later"`)
-   * while a write of ours is queued or running, or when one started after `generation` was
-   * read: the bytes may predate it. The caller re-reads once the writes are done (onIdle).
+   * setting changed elsewhere reverted.
+   *
+   * A three-way merge, by top-level key, against `base` (the file as this device last read or
+   * wrote it): a key this device has changed since, and not yet written, keeps its local value;
+   * every other key takes the file's. So an edit still waiting on its debounce survives, and
+   * the scheduled write then carries both. (Deferring instead did not work: the pending write
+   * overwrote the outside change before it could be re-read.)
+   *
+   * Ignored when it is our own last write (Obsidian reports those too) or doesn't parse
+   * (half-synced). Deferred (`"later"`) while a write is in progress, or when one started after
+   * `generation` was read: those bytes may be older than it. The caller re-reads then (onIdle).
    */
   adoptExternal(raw: string, generation: number): AdoptOutcome {
-    if (this.busy || generation !== this.generation) return "later";
+    if (this.writing > 0 || generation !== this.generation) return "later";
     let parsed: unknown;
     try {
       parsed = JSON.parse(raw);
@@ -92,14 +109,35 @@ export class SettingsStore {
       return "ignored";
     }
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return "ignored";
-    if (!this.unreadable && raw === JSON.stringify(this.settings, null, 2)) return "ignored";
     const record = parsed as Record<string, unknown>;
-    // Unreadable at startup and readable now: the real settings replace this session's defaults,
-    // and writes resume. A restored 1.0.x file is migrated exactly as it is at startup.
+    const wasUnreadable = this.unreadable;
+    const incoming: Record<string, unknown> = Object.assign({}, DEFAULT_SETTINGS, record);
+    if (!wasUnreadable) {
+      if (JSON.stringify(incoming) === JSON.stringify(this.base)) return "ignored";
+      const mine = this.settings as unknown as Record<string, unknown>;
+      for (const key of new Set([...Object.keys(mine), ...Object.keys(this.base)])) {
+        if (JSON.stringify(mine[key]) !== JSON.stringify(this.base[key])) incoming[key] = mine[key];
+      }
+      // Another device still on 1.0.x saved its legacy keys. They are dropped, not migrated: the
+      // migration is for a first load, and re-running it mid-session reset paths the user had
+      // since changed, with a "re-import your calendar" notice on every save that device made.
+      delete incoming.outputPath;
+      delete incoming.maxFreeTasks;
+    }
     this.unreadable = false;
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, record);
+    this.base = snapshot(Object.assign({}, DEFAULT_SETTINGS, record));
+    this.settings = incoming as unknown as TaskCalendarBridgeSettings;
     this.tidy();
-    return { notice: this.migrateFrom104(record) };
+    // Unreadable at startup and restored now: this is its first load, so a 1.0.x file migrates.
+    return { notice: wasUnreadable ? this.migrateFrom104(record) : undefined };
+  }
+
+  /** The file as this device last read or wrote it: the merge base for adoptExternal. */
+  private base: Record<string, unknown> = {};
+
+  /** A write of ours is being written (or queued behind one): its bytes are not on disk yet. */
+  get writingNow(): boolean {
+    return this.writing > 0;
   }
 
   /** A write of ours is scheduled, queued or running. */
@@ -201,6 +239,7 @@ export class SettingsStore {
     if (!this.canWrite()) return;
     this.writing++;
     this.writes++;
+    this.base = snapshot(this.settings);
     try {
       await this.data.save(this.settings);
     } finally {

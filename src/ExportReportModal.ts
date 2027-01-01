@@ -1,5 +1,6 @@
 import { App, Keymap, Modal, Setting } from "obsidian";
 import { isExcludedBySetting, SKIP_LABELS, type ExportReport, type SkippedTask } from "./core";
+import { publishStatusText } from "./app/ExportPlan";
 import { PURCHASE_URL } from "./settings/schema";
 import { openTaskSource } from "./ui/openSource";
 
@@ -24,7 +25,9 @@ export class ExportReportModal extends Modal {
      * "export" reports a run that happened. "preview" is the calendar view's question — what the
      * next export would do with the tasks as they are now — and must not claim anything was written.
      */
-    private readonly mode: "export" | "preview" = "export"
+    private readonly mode: "export" | "preview" = "export",
+    /** How a recorded publish failure is worded here; see publishStatusText. */
+    private readonly publishWording: { isPro: boolean; publishesHere: boolean } = { isPro: true, publishesHere: true }
   ) {
     super(app);
   }
@@ -42,7 +45,7 @@ export class ExportReportModal extends Modal {
     });
     if (report.publishedTo) summary.createEl("p", { text: `Also published to ${report.publishedTo}.` });
     if (report.publishError) {
-      this.error(summary, `The calendar file was written, but publishing outside the vault failed: ${report.publishError}`);
+      this.error(summary, `The calendar file was written. ${publishStatusText(report.publishError, this.publishWording.isPro, this.publishWording.publishesHere)}`);
     }
 
     if (report.eventCount === 0) {

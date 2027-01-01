@@ -10,6 +10,8 @@ import {
 } from "../core";
 import { sampleEventLines } from "../app/SampleEvent";
 import { LicenseManager } from "../license/LicenseManager";
+import { publishStatusText } from "../app/ExportPlan";
+import { UNREADABLE_RECOVERY } from "../app/SettingsStore";
 import { isAbsolutePath, isPublishSupported } from "../publish";
 import {
   DEFAULT_SETTINGS,
@@ -38,15 +40,6 @@ function showFieldError(host: HTMLElement, message: string): HTMLElement {
   return el;
 }
 
-/**
- * The settings tab's line for a recorded publish failure. A lapsed Pro is not a failure but a
- * stopped feed (the view's pill says "Publishing stopped"); on a phone a real failure is the
- * desktop's, carried over, and the phone must not claim it as its own.
- */
-export function publishStatusText(error: string, isPro: boolean, publishesHere: boolean): string {
-  if (!isPro) return `Publishing stopped: ${error}`;
-  return publishesHere ? `Publishing outside the vault failed: ${error}` : `Your desktop reported that publishing failed: ${error}`;
-}
 
 export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
   plugin: PluginHost;
@@ -118,7 +111,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     const banner = containerEl.createDiv({ cls: "task-calendar-bridge-status" });
     showFieldError(
       banner,
-      `Task Calendar Bridge could not read its settings file, so nothing here will be saved. Your license key and settings are still in ${this.plugin.dataPath()} — restore or fix that file and restart Obsidian.`
+      `Task Calendar Bridge could not read its settings file, so nothing here will be saved. Your license key and settings are still in ${this.plugin.dataPath()}. ${UNREADABLE_RECOVERY}`
     );
   }
 

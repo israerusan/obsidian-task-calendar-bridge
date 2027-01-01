@@ -68,6 +68,8 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   private externalRecheck = false;
   /** Bumped per external read; only the latest read's result may be adopted. */
   private externalSeq = 0;
+  /** The sticky "could not read its settings file" notice, hidden once the file is read. */
+  private unreadableNotice: Notice | null = null;
   private notes!: ParseIndex;
   /** Owns both destinations, and the one rule they share. */
   private writer!: CalendarWriter;
@@ -152,7 +154,10 @@ export default class TaskCalendarBridgePlugin extends Plugin {
 
     // Only now does anything touch the disk. Everything above is wiring.
     const outcome = await this.store.load();
-    if (outcome.notice) new Notice(outcome.notice, outcome.unreadable ? 0 : 15000);
+    if (outcome.notice) {
+      const notice = new Notice(outcome.notice, outcome.unreadable ? 0 : 15000);
+      if (outcome.unreadable) this.unreadableNotice = notice;
+    }
     await this.refreshLicense();
 
     this.statusBar = this.addStatusBarItem();
@@ -292,11 +297,13 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     this.settingTab = new TaskCalendarBridgeSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
 
-    this.app.workspace.onLayoutReady(() => {
+    this.app.workspace.onLayoutReady(async () => {
       if (this.unloaded) return;
       // Unreadable at load is often a lock (a sync client, antivirus) released moments later,
-      // which changes nothing on disk, so Obsidian would never report it: look once more.
-      if (this.store.unreadable) void this.onExternalSettingsChange();
+      // which changes nothing on disk, so Obsidian would never report it: look once more, and
+      // first, so a recovered session still gets its release notes and first-run guidance.
+      if (this.store.unreadable) await this.onExternalSettingsChange();
+      if (this.unloaded) return;
       // Release notes are decided before first-run guidance marks the vault as onboarded: a
       // vault that was never onboarded is a fresh install, and a fresh install has nothing new.
       this.checkForUpdateNotes();
@@ -591,7 +598,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       if (showNotice) {
         // The formatter reports whether it spent the once-per-session upsell,
         // rather than reaching back into the plugin to set a flag.
-        const summary = summariseExport(carried ? { ...report, publishError: undefined } : report, this.capNoticeShown);
+        const summary = summariseExport(carried ? { ...report, publishError: undefined } : report, this.capNoticeShown, this.settings.isPro);
         this.capNoticeShown = summary.capNoticeShown;
         new Notice(summary.message, 8000);
       }
@@ -850,7 +857,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       new Notice(failed ? `The last calendar export failed: ${failed}` : "Run an export first, then the report will show what was included and skipped.", failed ? 10000 : undefined);
       return;
     }
-    new ExportReportModal(this.app, report).open();
+    new ExportReportModal(this.app, report, "export", { isPro: this.settings.isPro, publishesHere: isPublishSupported() }).open();
   }
 
   private reportFromSettings(): ExportReport | null {
@@ -949,7 +956,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
    */
   async onExternalSettingsChange(): Promise<void> {
     if (this.unloaded) return;
-    if (this.store.busy) {
+    if (this.store.writingNow) {
       this.externalRecheck = true;
       return;
     }
@@ -968,7 +975,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     const outcome = this.store.adoptExternal(raw, generation);
     if (outcome === "later") {
       this.externalRecheck = true;
-      if (!this.store.busy) void this.onExternalSettingsChange(); // the write already settled
+      if (!this.store.writingNow) void this.onExternalSettingsChange(); // the write already settled
       return;
     }
     if (outcome === "ignored") return;
@@ -978,7 +985,11 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     this.invalidatePreview();
     this.renderStatusBar();
     if (this.settingTab?.containerEl.isConnected) this.settingTab.display();
-    if (wasUnreadable) new Notice("Task Calendar Bridge can read its settings file again, so your settings are back.");
+    if (wasUnreadable) {
+      this.unreadableNotice?.hide();
+      this.unreadableNotice = null;
+      new Notice("Task Calendar Bridge can read its settings file again, so your settings are back.");
+    }
   }
 
   /** Redraws the views. The preview is reused if nothing it reads has changed. */

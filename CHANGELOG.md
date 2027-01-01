@@ -32,7 +32,8 @@ so nothing is duplicated in a calendar you have already imported.
   never re-read the settings file after Sync updated it, and wrote its own
   stale copy back on its next save: a phone erased the publishing failure your
   desktop had just recorded, and a setting or license key changed elsewhere
-  reverted. The plugin now picks up the synced file (a half-synced one is
+  reverted. The plugin now picks up the synced file, setting by setting, so a
+  change you have just made and not yet saved is kept too (a half-synced file is
   ignored), and a settings file that could not be read at startup is picked up
   once it is restored or fixed (or a moment later, if something only had it
   locked), instead of holding every change until a restart.

@@ -248,13 +248,24 @@ export function planReport(built: BuiltCalendar, input: ReportInput): { report: 
  * is what made this formatter impure. The caller owns the flag; it is session-scoped on purpose,
  * so the nudge appears once per session and not once per install.
  */
-export function summariseExport(report: ExportReport, capNoticeAlreadyShown: boolean): { message: string; capNoticeShown: boolean } {
+/**
+ * The line for a recorded publish failure, the same on every surface (notice, report, settings).
+ * A lapsed Pro is not a failure but a stopped feed (the view's pill: "Publishing stopped"); on a
+ * phone a real failure is the desktop's, carried over, and the phone must not claim it.
+ */
+export function publishStatusText(error: string, isPro: boolean, publishesHere: boolean): string {
+  if (!isPro) return `Publishing stopped: ${error}`;
+  return publishesHere ? `Publishing outside the vault failed: ${error}` : `Your desktop reported that publishing failed: ${error}`;
+}
+
+export function summariseExport(report: ExportReport, capNoticeAlreadyShown: boolean, isPro = true): { message: string; capNoticeShown: boolean } {
   const headline = `Exported ${report.eventCount} event${report.eventCount === 1 ? "" : "s"} to ${report.path}.`;
   const keep = (message: string): { message: string; capNoticeShown: boolean } => ({ message, capNoticeShown: capNoticeAlreadyShown });
 
   // A publish failure outranks everything: the calendar on disk is right, but the copy people
   // have subscribed to is not.
-  if (report.publishError) return keep(`${headline} Publishing outside the vault failed: ${report.publishError}`);
+  // Only a device that publishes gets here with one (a phone's carried error is dropped first).
+  if (report.publishError) return keep(`${headline} ${publishStatusText(report.publishError, isPro, true)}`);
 
   if (report.eventCount === 0) {
     return keep(`${headline} It has no events, and most calendar apps refuse to import an empty calendar — check “Show last export report”.`);
