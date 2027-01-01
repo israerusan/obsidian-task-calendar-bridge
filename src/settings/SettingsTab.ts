@@ -47,6 +47,9 @@ function markUncommitted(input: HTMLInputElement, uncommitted: boolean): void {
   else delete input.dataset.tcbUncommitted;
 }
 
+/** The licence field's placeholder, which also tells it apart; see refreshAfterAdoption. */
+const LICENSE_PLACEHOLDER = "payload.signature";
+
 /** What can hold focus in the tab; see refreshAfterAdoption. */
 const FOCUSABLE = "input, textarea, select, button, a[href], [tabindex]:not([tabindex='-1'])";
 
@@ -150,23 +153,33 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
     const active = doc.activeElement;
     const place = controlPlace(el, active);
     const caret = active?.instanceOf(HTMLInputElement) ? [active.selectionStart, active.selectionEnd] : null;
-    // What the user is in the middle of, which the redraw would otherwise drop: text typed and
-    // not committed (or rejected, with its error), and a licence key not yet verified.
-    const typed: Array<{ place: { name: string; index: number }; value: string }> = [];
-    for (const input of Array.from(el.querySelectorAll<HTMLInputElement>("input[data-tcb-uncommitted]"))) {
+    // What the user is in the middle of, which the redraw would otherwise drop: the text field
+    // being typed in (exactly as typed, a trailing space included), any field holding a value it
+    // rejected (shown by its error, whichever kind of field it is: paths and the time zone
+    // validate as you type, the duration on blur), one typed and not yet committed, and a
+    // licence key not yet verified (carriedDraft; the licence field is its own case).
+    const typed: Array<{ place: { name: string; index: number }; value: string; rejected: boolean; uncommitted: boolean }> = [];
+    for (const input of Array.from(el.querySelectorAll<HTMLInputElement>("input[type=text], input:not([type])"))) {
+      if (input.placeholder === LICENSE_PLACEHOLDER) continue;
+      const rejected = input.closest(".setting-item")?.querySelector(".task-calendar-bridge-error") != null;
+      const uncommitted = input.dataset.tcbUncommitted !== undefined;
+      if (input !== active && !rejected && !uncommitted) continue;
       const at = controlPlace(el, input);
-      if (at) typed.push({ place: at, value: input.value });
+      if (at) typed.push({ place: at, value: input.value, rejected, uncommitted });
     }
     if (this.licenseDraft !== this.licenseDrawn) this.carriedDraft = this.licenseDraft;
     this.display();
-    for (const { place: at, value } of typed) {
+    for (const { place: at, value, rejected, uncommitted } of typed) {
       const input = findControl(el, at);
       if (!input?.instanceOf(HTMLInputElement)) continue;
       input.value = value;
-      markUncommitted(input, true);
-      // Re-validates it: a rejected value shows its error again, and a field applied as typed
-      // keeps what was typed.
-      input.dispatchEvent(new Event("input"));
+      if (uncommitted) markUncommitted(input, true);
+      if (rejected) {
+        // Re-validated, so its error shows again: fields that check as you type on input,
+        // blur-committed ones on blur. A rejected value is never applied, so this saves nothing.
+        input.dispatchEvent(new Event("input"));
+        input.dispatchEvent(new Event("blur"));
+      }
     }
     const target = place ? findControl(el, place) : null;
     target?.focus();
@@ -234,7 +247,7 @@ export class TaskCalendarBridgeSettingTab extends PluginSettingTab {
       .setDesc("Verified offline — no account or server. Paste your key and choose Activate.")
       .addText((text) => {
         text
-          .setPlaceholder("payload.signature")
+          .setPlaceholder(LICENSE_PLACEHOLDER)
           .setValue(this.licenseDraft)
           .onChange((value) => {
             this.licenseDraft = value;
