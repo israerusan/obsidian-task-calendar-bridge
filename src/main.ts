@@ -137,7 +137,9 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       {
         available: () => isPublishSupported(),
         read: (fullPath) => readPublishedFile(fullPath),
-        write: (folder, fileName, contents, alive) => publishCalendar(folder, fileName, contents, alive),
+        // Checked before every step that makes the file visible: settings that changed since the
+        // calendar was built (a folder excluded mid-publish) stop it there.
+        write: (folder, fileName, contents, alive) => publishCalendar(folder, fileName, contents, () => alive() && this.publishStillCurrent()),
       },
       { alive: () => !this.unloaded },
       {
@@ -544,6 +546,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
     showNotice: boolean,
     collect: () => Promise<{ tasks: CalendarTask[]; skipped: SkippedTask[]; totalFound: number; capped: number }>
   ): Promise<void> {
+    let stale = false;
     // Read when the export runs, not when it was queued: a queued one-note export kept a path
     // the vault calendar had since moved to, and the check below compared only the new paths.
     let rawPath = pathOf();
@@ -622,21 +625,27 @@ export default class TaskCalendarBridgePlugin extends Plugin {
         carried = publishError !== undefined;
       } else if (generation !== this.settingsGeneration()) {
         // The settings changed while the file was written (publishing turned on, a folder
-        // excluded): this calendar is not published under them. The next export publishes.
-        this.settingsKeptChanging(scope, false);
+        // excluded): this calendar is not published under them; the export runs again below.
       } else {
         // Tracked separately from the vault write. Deriving "does the published
         // copy need updating?" from "did the vault file change?" would skip the
         // very first publish after someone turns publishing on, since the tasks
         // have not changed since the previous export.
+        this.publishingFor = generation;
         try {
           publishedTo = await this.publishCalendarCopy(check.path, built.ics, built.signature);
         } catch (error) {
           publishError = describeError(error);
+        } finally {
+          this.publishingFor = null;
         }
       }
 
       if (this.unloaded) return;
+      // Settings changed after the calendar was built, while it was written or published: what
+      // is on disk is consistent, but no longer current. Exported again, whatever the trigger
+      // was (a synced change on a phone, an exclusion added during a manual export).
+      stale = generation !== this.settingsGeneration();
 
       const { report, lastExport } = planReport(built, {
         scope,
@@ -668,6 +677,7 @@ export default class TaskCalendarBridgePlugin extends Plugin {
       await this.fail(scope, rawPath, describeError(error));
       return;
     }
+    if (stale) this.exportAgain(scope, showNotice);
     if (scope === "current note") return; // nothing persisted to save
 
     // Outside the try on purpose: the calendar is already written, so a data.json failure must
@@ -805,6 +815,23 @@ export default class TaskCalendarBridgePlugin extends Plugin {
   }
 
   private settingsEdits = 0;
+
+  /** The settings generation a publish in progress was built from; see publishStillCurrent. */
+  private publishingFor: string | null = null;
+
+  /** False once the settings have changed under a publish in progress. */
+  private publishStillCurrent(): boolean {
+    return this.publishingFor === null || this.publishingFor === this.settingsGeneration();
+  }
+
+  /**
+   * The settings changed under a finished export: a whole-vault one runs again (queued after
+   * this one, not awaited: this runs inside the export lane); a one-note one says so.
+   */
+  private exportAgain(scope: string, showNotice: boolean): void {
+    if (scope !== "current note") void this.exportVaultTasks(showNotice);
+    else if (showNotice) new Notice("Settings changed while exporting this note. Run the export again for the new settings.", 8000);
+  }
   /** Settings adopted from another device (not the echo of this device's own save). */
   private externalAdopted = 0;
 
